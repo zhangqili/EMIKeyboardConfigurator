@@ -1,6 +1,6 @@
 # LibampKeyboardController API Reference
 
-`LibampKeyboardController` is the browser-side base controller for keyboards that implement libamp 0.1 over 64-byte Raw HID reports. It supplies AmpFrame v2 transport, serialized request/response handling, configuration caching, data loading, bulk persistence, debug requests, and large script transfers.
+`LibampKeyboardController` is the browser-side base controller for keyboards that implement libamp over 64-byte Raw HID reports. It supplies Amp v3 fixed-body transport, serialized request/response handling, configuration caching, data loading, bulk persistence, debug requests, and large script transfers.
 
 For application-level controller selection and the general WebHID workflow, see the [package README](../../../README.md). This document describes the API exposed by the libamp base controller. Wire layouts, channels, frame flags, and packet offsets are specified in the repository-root [LIBAMP_PROTOCOL.md](../../../../../LIBAMP_PROTOCOL.md), not duplicated here.
 
@@ -78,7 +78,7 @@ Use the cache getter and setter methods rather than relying on direct mutation o
 | `connect(device: HIDDevice)` | `Promise<boolean>` | Opens `device` if necessary, installs `inputreport` and WebHID disconnect listeners, and starts asynchronous version/configuration loading. `true` means the device was opened or was already open; configuration loading continues after the promise resolves. |
 | `disconnect()` | `void` | Removes listeners, closes the active device, rejects pending and queued requests, and clears reload state. Safe to call after a physical disconnect. |
 | `get_connection_state()` | `boolean` | Returns whether the controller currently holds a device reference. Use the successful result of `connect()` as the open-device confirmation. |
-| `write(buf: Uint8Array)` | `number` | Converts a legacy libamp packet to an unacknowledged AmpFrame and sends it. Returns `buf.byteLength`; transport failures are logged asynchronously instead of being returned to the caller. |
+| `write(buf: Uint8Array)` | `number` | Sends an already encoded 64-byte Amp v3 Report without acknowledgement. Any other size/protocol throws; asynchronous HID failures are logged. |
 | `read(buf)` | `number` | Not implemented; throws. |
 | `read_timeout(buf, timeout)` | `number` | Not implemented; throws. |
 | `fetch()` | `void` | Not implemented; throws. |
@@ -97,7 +97,7 @@ The controller inherits `addEventListener()`, `removeEventListener()`, and `disp
 | `consoleData` | `{ text: string; data: Uint8Array }` | A Console-channel frame arrives. `text` is UTF-8 decoded; `data` is the raw payload. |
 | `deviceDisconnected` | none | The active HID device is physically disconnected. Pending requests are cancelled first. |
 
-Invalid, non-v2, or malformed frames are dropped and logged; they do not produce an application event.
+Incomplete or non-v3 frames are dropped and logged; they do not produce an application event.
 
 ## Configuration cache API
 
@@ -141,7 +141,7 @@ The following methods are inherited from `KeyboardController`. Getters return th
 | `save()` | `Promise<void>` | Writes configuration, advanced keys, RGB, keymap, dynamic keys, macros, and enabled scripts from the local cache. It does not persist the result to non-volatile storage. |
 | `flash()` | `void` | Queues the firmware save command that requests persistence. It cannot be awaited and does not report completion to the caller. |
 
-`read_data()` reads keyboard options first, then advanced keys, RGB, keymap, dynamic keys, macros, the selected profile, and enabled scripts. The exact groups depend on the model's feature flags and the cache arrays supplied by `reset_to_default()`.
+`read_data()` reads keyboard options first, then advanced keys, RGB, keymap, dynamic keys, macros, the selected profile, and enabled scripts. The exact groups depend on the model's feature flags and the cache arrays supplied by `reset_to_default()`. Amp v3 Feature GET is intentionally deferred, so these capabilities and cache sizes still come from the concrete product controller.
 
 ### Explicit configuration I/O
 
@@ -150,20 +150,20 @@ The methods below operate on the existing cache and are normally used through `r
 | Data group | Read | Write | Paging / behavior |
 | --- | --- | --- | --- |
 | Keyboard options | `read_config()` | `write_config()` | Sends all `KeyboardConfigCode` values in one configuration request. |
-| Advanced keys | `read_advanced_keys()` | `write_advanced_keys()` | One request per advanced-key index. |
+| Advanced keys | `read_advanced_keys()` | `write_advanced_keys()` | Consecutive pages of at most **2** advanced-key entries. |
 | RGB base and per-key RGB | `read_rgb_configs()` | `write_rgb_configs()` | Base configuration plus consecutive per-key pages of at most **7** RGB entries. |
-| Layer keymap | `read_keymap()` | `write_keymap()` | Consecutive pages of **16** keycodes per layer. |
+| Layer keymap | `read_keymap()` | `write_keymap()` | Consecutive pages of at most **27** keycodes per layer. |
 | Dynamic keys | `read_dynamic_keys()` | `write_dynamic_keys()` | One request per dynamic-key index. |
 | Macros | `read_macros()` | `write_macros()` | Four macro actions per page. |
 | Active profile | `read_config_index()` | `set_profile_index(index)` | Profile switching uses a keyboard operation, then schedules a reload after acknowledgement. |
 
-Most bulk reads and writes catch individual transport failures, log them, and continue with later items or pages. Consequently, their returned promise can resolve even though some device operations failed. `save()` inherits this best-effort behavior for those groups.
+Bulk reads and writes execute sequentially and reject on the first transport or device-status failure. This makes a resolved `save()` mean that every requested page was acknowledged.
 
 ### Profiles and firmware operations
 
 | Method | Returns | Behavior |
 | --- | --- | --- |
-| `set_profile_index(index)` | `Promise<void>` | Stores `index`, requests a firmware profile switch, and schedules a reload after acknowledgement. A failed request is logged and clears the pending-reload flag; the local index is not rolled back. |
+| `set_profile_index(index)` | `Promise<void>` | Stores `index`, requests a firmware profile switch, and schedules a reload after acknowledgement. A failed request rejects and clears the pending-reload flag; the local index is not rolled back. |
 | `calibrate()` | `void` | Queues the firmware calibration operation. |
 | `system_reset()` | `void` | Queues a firmware reboot. |
 | `factory_reset()` | `void` | Queues the firmware factory-reset operation. |
@@ -179,7 +179,7 @@ The `void` firmware-operation methods enqueue commands internally and do not exp
 | `request_debug_at(ids)` | `Promise<void>` | Requests debug data only for the supplied key indices. An empty array performs no request. |
 | `start_debug()` | `void` | Queues the firmware command that enables debug reporting. |
 | `stop_debug()` | `void` | Queues the firmware command that disables debug reporting. |
-| `emit(event, use_keymap)` | `Promise<void>` | Sends a `KeyboardKeyEvent`. `use_keymap` asks firmware to apply the active keymap when processing the event. Failures are logged and the promise resolves. |
+| `emit(event, use_keymap)` | `Promise<void>` | Sends a `KeyboardKeyEvent`. `use_keymap` asks firmware to apply the active keymap when processing the event. Transport or status failures reject. |
 
 Debug requests use pages of up to five keys. A request is skipped while configuration reload or a profile switch is pending, and concurrent debug requests are suppressed. Successful responses update `advanced_keys` before `updateDebugData` is emitted.
 
@@ -191,11 +191,11 @@ These methods issue one acknowledged request and return `Promise<void>`. They us
 | --- | --- | --- |
 | `send_advanced_key_packet(index, advancedKey)` | `number`, `IAdvancedKey` | Serializes the complete advanced-key configuration for one index. |
 | `send_keymap_packet(layer, start, length, keymap)` | `number`, `number`, `number`, `number[]` | Writes the exact `keymap` segment at `start`. `length` must be an integer from `0` to **27**, and `keymap.length` must equal `length`; invalid input rejects with `RangeError`. |
-| `send_dynamic_key_packet(index, dynamicKey)` | `number`, `IDynamicKey` | Serializes a Stroke, ModTap, ToggleKey, or Mutex dynamic key. Required target key locations must exist for the chosen type. |
+| `send_dynamic_key_packet(index, dynamicKey)` | `number`, `IDynamicKey` | Serializes a Stroke, ModTap, ToggleKey, or Mutex using the firmware's native 56-byte `DynamicKey` ABI. Runtime state and padding are zeroed; required target key locations must exist for the chosen type. |
 | `send_rgb_base_packet(rgbBaseConfig)` | `IRGBBaseConfig` | Writes the RGB base configuration. |
 | `send_rgb_packet(index, rgbConfig)` | `number`, `IRGBConfig` | Writes exactly one per-key RGB configuration. |
 
-Direct packet methods reject if the device is not connected, a response has the protocol error flag, the request times out, or the device disconnects. The normal acknowledgement timeout is 200 ms. `send_keymap_packet()` and missing dynamic-key targets are additionally validated before transport.
+Direct packet methods reject if the device is not connected, a response has nonzero status, the request times out, or the device disconnects. The normal acknowledgement timeout is 200 ms. `send_keymap_packet()` and missing dynamic-key targets are additionally validated before transport.
 
 `write_rgb_configs()` intentionally does not call `send_rgb_packet()` in a loop: it keeps the more efficient seven-entry RGB page encoding.
 
@@ -206,7 +206,7 @@ Direct packet methods reject if the device is not connected, a response has the 
 | `write_script_source(sourceCode)` | `Promise<void>` | UTF-8 encodes source with a terminating NUL and sends it through the Large Data protocol. |
 | `read_script_source()` | `Promise<void>` | Reads Large Data source, strips data after the first NUL or `0xff`, and updates `script_source`. |
 | `write_script_bytecode(bytecode)` | `Promise<void>` | Sends bytecode through the Large Data protocol. |
-| `read_script_bytecode()` | `Promise<void>` | Reads Large Data bytecode and updates `script_bytecode` when data is returned. |
+| `read_script_bytecode()` | `Promise<void>` | Reads Large Data bytecode and updates `script_bytecode`. |
 
 `save()` sends script source when `feature.script_level` is not `Disable`; it also sends bytecode when the level is `AOT`. Large-data methods can reject on normal request failures, unlike the best-effort per-item bulk configuration methods.
 
@@ -223,8 +223,8 @@ Use `RequestQueue` only when an integration owns all operations in that queue. D
 
 ## Failure model and API boundary
 
-- AmpFrame decoding drops malformed frames and unknown/duplicate responses rather than exposing low-level callbacks.
+- Amp v3 decoding drops incomplete/non-v3 frames and unmatched responses rather than exposing low-level callbacks.
 - `disconnect()` rejects pending response waits and tasks still waiting in the internal queue with a disconnect error.
 - Direct single-packet and Large Data calls expose transport failures through rejected promises. Handle them with `try`/`catch`.
-- Most page-oriented read/write methods log an individual failure and continue. Inspect application state or firmware feedback when a complete write must be verified.
-- `packet_process*`, legacy packet conversion, frame codecs, channel selection, and request sequencing are implementation details. Although TypeScript currently exposes some packet-processing methods without a `private` modifier, they are not stable consumer APIs. Use the typed methods documented here and the [libamp protocol](../../../../../LIBAMP_PROTOCOL.md) for interoperability work.
+- Page-oriented read/write methods reject on the first failed page.
+- `packet_process*`, frame codecs, channel selection, and request sequencing are implementation details. Although TypeScript currently exposes some packet-processing methods without a `private` modifier, they are not stable consumer APIs. Use the typed methods documented here and the [libamp protocol](../../../../../LIBAMP_PROTOCOL.md) for interoperability work.

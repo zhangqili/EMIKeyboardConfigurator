@@ -4,7 +4,8 @@ export interface DecodedFrame {
   seq: number;
   code: number;
   type: number;
-  payload: Uint8Array;
+  status: number;
+  body: Uint8Array;
 }
 
 type InputReportListener = (event: HIDInputReportEvent) => void;
@@ -100,7 +101,8 @@ export function decodeFrame(report: Uint8Array): DecodedFrame {
     seq: report[2],
     code: report[3],
     type: report[4],
-    payload: report.slice(6, 6 + report[5]),
+    status: report[5],
+    body: report.slice(6, 64),
   };
 }
 
@@ -110,50 +112,37 @@ export function makeFrame({
   seq = 0,
   code,
   type = 0,
-  payload = new Uint8Array(),
+  status = 0,
+  body = new Uint8Array(),
 }: Partial<DecodedFrame> & Pick<DecodedFrame, 'code'>): Uint8Array {
-  if (payload.length > 58) {
-    throw new Error('AmpFrame payload exceeds 58 bytes');
+  if (body.length > 58) {
+    throw new Error('AmpFrame body exceeds 58 bytes');
   }
   const frame = new Uint8Array(64);
-  frame[0] = 0x41;
+  frame[0] = 0x43;
   frame[1] = (channel << 4) | flags;
   frame[2] = seq;
   frame[3] = code;
   frame[4] = type;
-  frame[5] = payload.length;
-  frame.set(payload, 6);
+  frame[5] = status;
+  frame.set(body, 6);
   return frame;
 }
 
 export function responseFor(
   request: DecodedFrame,
-  payload = request.payload,
-  options: { error?: boolean; channel?: number } = {},
+  body = request.body,
+  options: { status?: number; channel?: number; code?: number; type?: number } = {},
 ): Uint8Array {
   return makeFrame({
     channel: options.channel ?? request.channel,
-    flags: 0x02 | (options.error ? 0x04 : 0),
+    flags: 0x02,
     seq: request.seq,
-    code: request.code,
-    type: request.type,
-    payload,
+    code: options.code ?? request.code,
+    type: options.type ?? request.type,
+    status: options.status ?? 0,
+    body,
   });
-}
-
-export function legacyPacketFromFrame(frame: DecodedFrame): Uint8Array {
-  const packet = new Uint8Array(64);
-  packet[0] = frame.code;
-  if (frame.code === 0x00) {
-    packet.set(frame.payload, 1);
-  } else if (frame.code === 0x03) {
-    new DataView(packet.buffer).setUint16(2, frame.payload.length, true);
-    packet.set(frame.payload, 4);
-  } else {
-    packet[1] = frame.type;
-    packet.set(frame.payload, 2);
-  }
-  return packet;
 }
 
 export function flushPromises(): Promise<void> {
