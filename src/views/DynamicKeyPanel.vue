@@ -41,7 +41,7 @@ const {
 } = inject<KeyboardContext>('keyboardContext')!;
 
 const dynamicKey = defineModel<ekc.IDynamicKey>("dynamicKey",{ 
-  default: new ekc.DynamicKey()
+  default: () => new ekc.DynamicKey()
 });
 
 const dynamicKeyIndex = defineModel<number>("dynamicKeyIndex",{ 

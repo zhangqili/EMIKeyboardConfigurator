@@ -84,19 +84,27 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     host: host || false,
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          // 将 monaco-editor 单独拆包
-          'monaco-editor': ['monaco-editor'],
-          // 将 echarts 单独拆包
-          'echarts': ['echarts'],
-          // 如果 naive-ui 很大，也可以拆
-          'naive-ui': ['naive-ui'],
-        },
+  },build: {
+  rollupOptions: {
+    output: {
+      manualChunks(id) {
+        if (id.includes('node_modules')) {
+          if (id.includes('monaco-editor')) {
+            return 'monaco-editor';
+          }
+
+          if (id.includes('echarts')) {
+            return 'echarts';
+          }
+
+          if (id.includes('naive-ui')) {
+            return 'naive-ui';
+          }
+
+          return 'vendor';
+        }
       },
     },
   },
+},
 }));

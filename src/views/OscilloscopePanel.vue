@@ -97,7 +97,7 @@ const props = defineProps<{
 }>();
 
 const oscilloscopeSelectedKeys = defineModel<number[]>("oscilloscopeSelectedKeys", {
-    default: []
+    default: () => []
 });
 const selectedKeys = defineModel<number[]>("selectedKeys", {
     default: () => []

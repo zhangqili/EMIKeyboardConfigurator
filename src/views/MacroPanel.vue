@@ -13,9 +13,16 @@ interface UIMacroRow extends ekc.MacroAction {
   uuid: number;
 }
 
-const macros = defineModel<ekc.IMacroAction[][]>("macros",{
-  default: [[]]
+const props = withDefaults(defineProps<{
+    pollingRate?: number;
+}>(), {
+    pollingRate: 1000,
 });
+
+const macros = defineModel<ekc.IMacroAction[][]>("macros",{
+  default: () => [[]]
+});
+
 
 const MAX_MACRO_LENGTH = 128;
 const isInternalUpdate = ref(false);
@@ -252,6 +259,11 @@ const isRecording = ref(false);
 const recordedEventCount = ref(0);
 const recordingStartTime = ref(0);
 const recordingBaseDelay = ref(0);
+const recordingTickRate = computed(() => (
+  Number.isFinite(props.pollingRate) && props.pollingRate > 0
+    ? props.pollingRate
+    : 1000
+));
 const recordedKeycodes = new Set<number>();
 const mouseButtonToKeycode: Record<number, number> = {
   0: ekc.Keycode.MouseCollection,
@@ -270,7 +282,9 @@ function appendRecordedAction(keycode: number, action: 1 | 3) {
 
   currentRows.value.splice(placeholderIndex, 0, {
     uuid: Date.now() + Math.random(),
-    delay: recordingBaseDelay.value + Math.round(performance.now() - recordingStartTime.value),
+    delay: recordingBaseDelay.value + Math.round(
+      (performance.now() - recordingStartTime.value) * recordingTickRate.value / 1000,
+    ),
     event: {
       keycode,
       event: action,
@@ -278,6 +292,7 @@ function appendRecordedAction(keycode: number, action: 1 | 3) {
       key_id: 0,
     },
   });
+  console.log(props.pollingRate);
   recordedEventCount.value += 1;
   return true;
 }

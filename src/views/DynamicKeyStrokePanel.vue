@@ -13,17 +13,12 @@ const message = useMessage();
 
 const store = useMainStore();
 
-const dynamic_key_stroke = defineModel<ekc.IDynamicKeyStroke4x4>("dynamicKey",{ 
-  default: {
-    type: ekc.DynamicKeyType.DynamicKeyStroke,
-    keyBinding:[0,0,0,0],
-    key_control:[0,0,0,0],
-    press_begin_distance: 0.25, 
-    press_fully_distance: 0.75,
-    release_begin_distance: 0.75,
-    release_fully_distance: 0.25,
+const dynamic_key_stroke = defineModel<ekc.IDynamicKeyStroke4x4>(
+  "dynamicKey",
+  {
+    default: () => new ekc.DynamicKeyStroke4x4()
   }
-});
+);
 
 const press_begin_distance = computed<number>({
   get: () => (Math.round(dynamic_key_stroke.value.press_begin_distance * 1000) / 10),

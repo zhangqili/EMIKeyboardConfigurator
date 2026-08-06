@@ -42,7 +42,7 @@ const rainbow_color = ref('#800000');
 // ==========================================
 // 全局底灯效果 (Base Config) - 保持单体绑定不变
 // ==========================================
-const rgbBaseConfig = defineModel<ekc.IRGBBaseConfig>('rgbBaseConfig', { default: new ekc.RGBBaseConfig() });
+const rgbBaseConfig = defineModel<ekc.IRGBBaseConfig>('rgbBaseConfig', { default: () => new ekc.RGBBaseConfig() });
 
 const base_speed = computed<number>({
   get: () => (Math.round(rgbBaseConfig.value.speed)),

@@ -6,7 +6,7 @@ import * as ekc from 'emi-keyboard-controller';
 
 const { t } = useI18n();
 
-const keyboardConfig = defineModel<ekc.KeyboardConfig>('keyboardConfig', { default: new ekc.KeyboardConfig() });
+const keyboardConfig = defineModel<ekc.KeyboardConfig>('keyboardConfig', { default: () => new ekc.KeyboardConfig() });
 
 const props = defineProps<{
     controller: ekc.KeyboardController;

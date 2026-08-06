@@ -10,7 +10,7 @@ import KeyButtonGroup from './KeyButtonGroup.vue';
 const { t } = useI18n();
 const message = useMessage();
 
-const binding = defineModel("binding", {default : 0});
+const binding = defineModel<number>("binding", {default : 0});
 const uid = Math.random().toString(36).substring(2, 8);
 const allSections = computed(() => [
   { id: `key_selector_modifiers_${uid}`, title: t('key_selector_modifiers'), type: 'normal' },

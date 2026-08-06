@@ -14,19 +14,7 @@ const message = useMessage();
 const store = useMainStore();
 
 const dynamic_key_mutex = defineModel<ekc.IDynamicKeyMutex>("dynamicKey",{ 
-  default: {
-    key:[
-      {
-        binding: 0,
-        id:0
-      },
-      {
-        binding: 0,
-        id:0
-      }
-    ],
-    mode: ekc.DynamicKeyMutexMode.DKMutexDistancePriority,
-  }
+  default: () => new ekc.DynamicKeyMutex()
 });
 
 const dynamic_key_mutex_modes = computed(()=>

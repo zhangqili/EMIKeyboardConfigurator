@@ -42,7 +42,7 @@ const props = defineProps<{
 const controller = computed(() => props.controller);
 const { t } = useI18n();
 const store = useMainStore();
-const { themeName, lang } = storeToRefs(store);
+const { themeName, themePrimaryColors, themePrimaryColor, lang } = storeToRefs(store);
 const message = useMessage();
 
 const isConnected = ref<boolean>(false);
@@ -225,6 +225,21 @@ function toggleCollapse() {
 }
 
 const themeLabelMap = computed(() => ({ dark: t('light'), light: t('dark') } satisfies Record<string, string>));
+const themeColorPickerVisible = ref(false);
+const themeColorOptions = [
+  { light: '#18a058', dark: '#63e2b7' },
+  { light: '#2080f0', dark: '#70c0e8' },
+  { light: '#7c3aed', dark: '#c2a5f5' },
+  { light: '#d03050', dark: '#e88080' },
+  { light: '#f0a020', dark: '#f2c97d' },
+  { light: '#0891b2', dark: '#63e2e2' },
+];
+
+function applyThemeColorOption(option: { light: string; dark: string }) {
+  themePrimaryColors.value = { ...option };
+  themeColorPickerVisible.value = false;
+}
+
 const keyboard_layout = ref({ json: undefined, text: JSON.stringify(kle.Serial.deserialize([]), null, 2) });
 var files = ref<{ label: string; value: number }[]>([]);
 
@@ -676,6 +691,42 @@ const selectionMode = computed(() => {
         </n-flex>
       
         <n-flex :align="'center'">
+          <n-color-picker
+            v-model:value="themePrimaryColor"
+            v-model:show="themeColorPickerVisible"
+            placement="bottom-end"
+            :show-alpha="false"
+            :modes="['hex']"
+          >
+            <template #trigger="{ value, onClick, ref: triggerRef }">
+              <n-button
+                :ref="triggerRef"
+                circle
+                quaternary
+                :title="t('toolbar_theme_color')"
+                :aria-label="t('toolbar_theme_color')"
+                @click="onClick"
+              >
+                <span class="theme-color-swatch" :style="{ backgroundColor: value || themePrimaryColor }" />
+              </n-button>
+            </template>
+            <template #action>
+              <div class="theme-color-options">
+                <button
+                  v-for="option in themeColorOptions"
+                  :key="`${option.light}-${option.dark}`"
+                  class="theme-color-option"
+                  :class="{ 'is-active': option.light === themePrimaryColors.light && option.dark === themePrimaryColors.dark }"
+                  :title="`${t('light')}: ${option.light} · ${t('dark')}: ${option.dark}`"
+                  type="button"
+                  @click="applyThemeColorOption(option)"
+                >
+                  <span :style="{ backgroundColor: option.light }" />
+                  <span :style="{ backgroundColor: option.dark }" />
+                </button>
+              </div>
+            </template>
+          </n-color-picker>
           <n-button @click="handleThemeUpdate">
             {{ themeLabelMap[themeName as 'light' | 'dark'] }}
           </n-button>
@@ -842,7 +893,8 @@ const selectionMode = computed(() => {
                 v-model:macros="macros"
                 v-model:keyboardConfig="keyboardConfig"
                 :controller="controller"
-                :readme-markdown="readmeMarkdown"/>
+                :readme-markdown="readmeMarkdown"
+                :polling-rate="firmwareFeature.polling_rate"/>
               </Transition>
             </div>
           </template>
@@ -930,4 +982,9 @@ const selectionMode = computed(() => {
 .handle-bar.active { background-color: #18a058; }
 .toggle-btn { cursor: pointer; display: flex; align-items: center; color: #666; padding: 4px; border-radius: 4px; }
 .toggle-btn:hover { background-color: rgba(0, 0, 0, 0.05); }
+.theme-color-swatch { display: block; width: 20px; height: 20px; box-sizing: border-box; border: 2px solid var(--n-border-color); border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(255 255 255 / 20%), 0 1px 4px rgb(0 0 0 / 15%); }
+.theme-color-options { display: grid; grid-template-columns: repeat(3, 1fr); width: 180px; gap: 6px; padding-top: 4px; }
+.theme-color-option { display: flex; height: 22px; padding: 0; overflow: hidden; border: 1px solid var(--n-border-color); border-radius: var(--n-border-radius); background: transparent; cursor: pointer; }
+.theme-color-option span { flex: 1; }
+.theme-color-option.is-active { outline: 2px solid var(--n-primary-color); outline-offset: 1px; }
 </style>

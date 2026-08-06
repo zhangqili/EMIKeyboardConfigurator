@@ -9,7 +9,8 @@ import { useMainStore } from "@/store/main";
 import { storeToRefs } from "pinia";
 const store = useMainStore();
 const { 
-  themeName
+  themeName,
+  themePrimaryColor
 } = storeToRefs(store);
 
 const greetMsg = ref("");
@@ -18,12 +19,36 @@ const name = ref("");
 themeName.value = useOsTheme().value === 'dark' ? 'dark' : 'light';
 const theme = computed(() => (themeName.value === 'dark' ? darkTheme : null));
 
+function mixHexColor(source: string, target: string, amount: number) {
+  const parse = (color: string) => {
+    const value = color.replace('#', '');
+    return [0, 2, 4].map(index => parseInt(value.slice(index, index + 2), 16));
+  };
+  const [sourceRed, sourceGreen, sourceBlue] = parse(source);
+  const [targetRed, targetGreen, targetBlue] = parse(target);
+  const channel = (sourceChannel: number, targetChannel: number) =>
+    Math.round(sourceChannel + (targetChannel - sourceChannel) * amount).toString(16).padStart(2, '0');
+  return `#${channel(sourceRed, targetRed)}${channel(sourceGreen, targetGreen)}${channel(sourceBlue, targetBlue)}`;
+}
+
+const themeOverrides = computed(() => {
+  const primaryColor = themePrimaryColor.value;
+  return {
+    common: {
+      primaryColor,
+      primaryColorHover: mixHexColor(primaryColor, '#ffffff', 0.16),
+      primaryColorPressed: mixHexColor(primaryColor, '#000000', 0.18),
+      primaryColorSuppl: mixHexColor(primaryColor, '#ffffff', 0.28),
+    }
+  };
+});
+
 window.addEventListener("contextmenu", (e) => e.preventDefault(), false);
 
 </script>
 
 <template>
-  <n-config-provider :theme="theme">
+  <n-config-provider :theme="theme" :theme-overrides="themeOverrides">
     <Application>
       <Main>
       </Main>

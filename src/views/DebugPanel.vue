@@ -34,7 +34,7 @@ const isPolling = ref(false);
 let pollingRunId = 0;
 
 const debugEvent = defineModel<ekc.KeyboardKeyEvent>("debugEvent",{ 
-  default: new ekc.KeyboardKeyEvent()
+  default: () => new ekc.KeyboardKeyEvent()
 });
 
 const useKeymap = defineModel<boolean>("useKeymap",{ 

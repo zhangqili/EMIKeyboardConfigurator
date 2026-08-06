@@ -12,9 +12,7 @@ const message = useMessage();
 
 
 const dynamic_key_tk = defineModel<ekc.IDynamicKeyToggleKey>("dynamicKey",{ 
-  default: {
-    keyBinding: 0,
-  }
+  default: () => new ekc.DynamicKeyToggleKey()
 });
 
 </script>

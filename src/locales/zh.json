@@ -6,6 +6,7 @@
     "toolbar_device_flash_configuration": "保存配置至板载Flash",
     "toolbar_settings": "设置",
     "toolbar_select_device": "选择设备",
+    "toolbar_theme_color": "主题色",
 
     "main_tabs_profile": "配置文件",
     "main_tabs_performance": "性能",

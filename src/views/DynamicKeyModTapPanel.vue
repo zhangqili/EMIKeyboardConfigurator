@@ -8,10 +8,7 @@ const { t } = useI18n();
 
 
 const dynamic_key_mt = defineModel<ekc.IDynamicKeyModTap>("dynamicKey",{ 
-  default: {
-    keyBinding:[0,0],
-    duration: 100,
-  }
+  default: () => new ekc.DynamicKeyModTap()
 });
 
 </script>

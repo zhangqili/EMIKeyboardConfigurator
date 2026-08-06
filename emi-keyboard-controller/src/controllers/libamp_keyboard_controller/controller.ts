@@ -189,9 +189,10 @@ export class LibampKeyboardController extends KeyboardController {
         script_level: ScriptLevel.Disable,
         advanced_key_flag: true,
         rgb_flag: false,
+        polling_rate: 1000
     };
     script_source = "";
-    script_bytecode = new Uint8Array();
+    script_bytecode: Uint8Array<ArrayBufferLike> = new Uint8Array();
 
     private pendingRequest: PendingRequest | null = null;
     private readonly requestQueue = new RequestQueue();

@@ -47,6 +47,7 @@ export class Zellia60Controller extends LibampKeyboardController {
         super();
         this.device = undefined;
         this.reset_to_default();
+        this.feature.polling_rate = 8000;
     }
 
     async detect(silent: boolean = false): Promise<HIDDevice[]> {
