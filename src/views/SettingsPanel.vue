@@ -20,56 +20,56 @@ async function syncConfig() {
 }
 </script>
 <template>
-  <n-card style="height: 100%; background: transparent;" content-style="padding: 24px; overflow-y: auto;" :bordered="false">
+  <n-card class="settings-panel" style="height: 100%; background: transparent;" content-style="padding: 24px; overflow-y: auto;" :bordered="false">
     
-    <n-grid :x-gap="16" :y-gap="16" cols="1 s:2 m:3 xl:4" responsive="screen">
+    <div class="settings-grid">
       
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span>{{ t('setting_nkro')}}</span>
             <n-switch v-model:value="keyboardConfig.nkro" @update:value="syncConfig" />
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span>{{ t('setting_winlock')}}</span>
             <n-switch v-model:value="keyboardConfig.winlock" @update:value="syncConfig" />
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span>{{ t('setting_debug')}}</span>
             <n-switch v-model:value="keyboardConfig.debug" @update:value="syncConfig" />
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span>{{ t('setting_enable_report')}}</span>
             <n-switch v-model:value="keyboardConfig.enable_report" @update:value="syncConfig" />
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span>{{ t('setting_continuous_poll')}}</span>
             <n-switch v-model:value="keyboardConfig.continuous_poll" @update:value="syncConfig" />
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span style="color: var(--n-error-color);">{{ t('setting_calibrate')}}</span>
@@ -81,8 +81,8 @@ async function syncConfig() {
             </n-popconfirm>
           </n-flex>
         </n-card>
-      </n-grid-item>
-      <n-grid-item>
+      </div>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span style="color: var(--n-error-color);">{{ t('setting_enter_bootloader')}}</span>
@@ -94,8 +94,8 @@ async function syncConfig() {
             </n-popconfirm>
           </n-flex>
         </n-card>
-      </n-grid-item>
-      <n-grid-item>
+      </div>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span>{{ t('setting_device_reset') }}</span>
@@ -107,9 +107,9 @@ async function syncConfig() {
             </n-popconfirm>
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-      <n-grid-item>
+      <div class="settings-grid-item">
         <n-card size="small" hoverable embedded>
           <n-flex justify="space-between" align="center">
             <span style="color: var(--n-error-color);">{{ t('setting_device_factory_reset') }}</span>
@@ -121,9 +121,31 @@ async function syncConfig() {
             </n-popconfirm>
           </n-flex>
         </n-card>
-      </n-grid-item>
+      </div>
 
-    </n-grid>
+    </div>
 
   </n-card>
 </template>
+
+<style scoped>
+.settings-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); grid-auto-rows: 64px; gap: 16px; }
+.settings-grid-item { min-width: 0; }
+.settings-grid-item :deep(.n-card) { width: 100%; height: 100%; min-height: 0; max-height: none; }
+.settings-grid-item :deep(.n-card__content) { display: flex; height: 100%; box-sizing: border-box; align-items: center; padding: 0 20px; }
+.settings-grid-item :deep(.n-card__content > .n-flex) { width: 100%; min-width: 0; }
+.settings-grid-item :deep(.n-card__content > .n-flex > span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-grid-item :deep(.n-button) { min-width: 64px; }
+
+@media (min-width: 640px) {
+  .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1024px) {
+  .settings-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1536px) {
+  .settings-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+</style>
