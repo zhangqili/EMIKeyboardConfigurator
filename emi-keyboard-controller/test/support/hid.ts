@@ -119,7 +119,7 @@ export function makeFrame({
     throw new Error('AmpFrame body exceeds 58 bytes');
   }
   const frame = new Uint8Array(64);
-  frame[0] = 0x43;
+  frame[0] = 0x41;
   frame[1] = (channel << 4) | flags;
   frame[2] = seq;
   frame[3] = code;

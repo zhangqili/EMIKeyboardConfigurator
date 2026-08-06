@@ -916,7 +916,7 @@ export interface IKeyboardController{
     read(buf: Uint8Array) : number ;
     read_timeout( buf: Uint8Array, timeout: number) : number;
     connect(device: HIDDevice) : Promise<boolean>;
-    disconnect() : void;
+    disconnect() : void | Promise<void>;
     prase_buffer(buf: Uint8Array) : void;
     get_connection_state() : boolean;
     get_advanced_keys() : IAdvancedKey[];
@@ -1081,7 +1081,7 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
     {
         return false;
     }
-    disconnect() : void
+    disconnect() : void | Promise<void>
     {
 
     }

@@ -97,6 +97,26 @@ const MACRO_ACTIONS_PER_PACKET = 4;
 const LARGE_DATA_CHUNK_SIZE = 52;
 const CONSOLE_DATA_SIZE = 57;
 const DYNAMIC_KEY_DATA_OFFSET = 2;
+const REQUEST_TIMEOUT_MS = 2000;
+const READ_TASK_RETRY_COUNT = 2;
+const SAVE_TASK_RETRY_COUNT = 2;
+const CONFIGURATION_CHANGE_SETTLE_TIMEOUT_MS = 1000;
+
+type ConfigurationTaskKind = "read" | "save";
+
+interface ConfigurationTask {
+    id: number;
+    kind: ConfigurationTaskKind;
+    generation: number;
+    restartRequested: boolean;
+}
+
+class ConfigurationTaskRestartError extends Error {
+    constructor(kind: ConfigurationTaskKind) {
+        super(`${kind} configuration task was invalidated`);
+        this.name = "ConfigurationTaskRestartError";
+    }
+}
 
 interface AmpFrame {
     channel: number;
@@ -178,13 +198,16 @@ export class LibampKeyboardController extends KeyboardController {
     private readonly consoleDecoder = new TextDecoder();
     private nextSeq = 1;
     private connectionGeneration = 0;
+    private closePromise: Promise<void> | null = null;
     private reloadTimer: number | null = null;
     private isReloading = false;
-    private refreshAgain = false;
+    private activeConfigurationTask: ConfigurationTask | null = null;
+    private nextConfigurationTaskId = 1;
+    private configurationChangeRevision = 0;
     private profileSwitchReloadPending = false;
     private isDebugRequestRunning = false;
     private lastDebugTimeoutWarningAt = 0;
-    private readonly reloadDebounceMs = 200;
+    private readonly reloadDebounceMs = 100;
     private readonly debugRequestTimeoutMs = 500;
 
     private readonly handleInputReport = (event: HIDInputReportEvent): void => {
@@ -200,6 +223,7 @@ export class LibampKeyboardController extends KeyboardController {
             const pending = this.pendingRequest;
             if (pending &&
                 pending.generation === this.connectionGeneration &&
+                pending.seq === frame.seq &&
                 pending.channel === frame.channel &&
                 pending.code === frame.code &&
                 pending.type === frame.type) {
@@ -299,14 +323,16 @@ export class LibampKeyboardController extends KeyboardController {
         code: number,
         type: number,
         body: Uint8Array,
-        timeout = 200,
+        timeout = REQUEST_TIMEOUT_MS,
     ): Promise<Uint8Array> {
         const seq = this.allocateSeq();
+        const generation = this.connectionGeneration;
         const channel = this.channelForPacket(code, type);
         const report = this.makeReport(code, type, body, AmpFrameFlag.ReqAck, seq, channel);
         return new Promise<Uint8Array>((resolve, reject) => {
             const timer = window.setTimeout(() => {
-                if (this.pendingRequest?.seq === seq) {
+                if (this.pendingRequest?.seq === seq &&
+                    this.pendingRequest.generation === generation) {
                     this.pendingRequest = null;
                     reject(new Error(`Timeout waiting for seq ${seq}, code ${code}, type ${type}`));
                 }
@@ -318,12 +344,15 @@ export class LibampKeyboardController extends KeyboardController {
                 channel,
                 code,
                 type,
-                generation: this.connectionGeneration,
+                generation,
                 timer,
             };
             void this.sendReport(report).catch(error => {
                 window.clearTimeout(timer);
-                if (this.pendingRequest?.seq === seq) this.pendingRequest = null;
+                if (this.pendingRequest?.seq === seq &&
+                    this.pendingRequest.generation === generation) {
+                    this.pendingRequest = null;
+                }
                 reject(error);
             });
         });
@@ -333,11 +362,16 @@ export class LibampKeyboardController extends KeyboardController {
         code: number,
         type: number,
         body: Uint8Array = new Uint8Array(AMP_FRAME_BODY_SIZE),
-        timeout = 200,
+        timeout = REQUEST_TIMEOUT_MS,
+        ignoreTaskRestart = false,
     ): Promise<Uint8Array> {
+        const task = ignoreTaskRestart ? null : this.activeConfigurationTask;
+        if (task?.restartRequested) throw new ConfigurationTaskRestartError(task.kind);
         const bodyCopy = new Uint8Array(AMP_FRAME_BODY_SIZE);
         bodyCopy.set(body.subarray(0, AMP_FRAME_BODY_SIZE));
-        return this.requestQueue.add(() => this.sendAndWait(code, type, bodyCopy, timeout));
+        const response = await this.requestQueue.add(() => this.sendAndWait(code, type, bodyCopy, timeout));
+        if (task?.restartRequested) throw new ConfigurationTaskRestartError(task.kind);
+        return response;
     }
 
     private isVersionNotificationFrame(frame: AmpFrame): boolean {
@@ -353,24 +387,92 @@ export class LibampKeyboardController extends KeyboardController {
     }
 
     private handleVersionNotification(body: Uint8Array): void {
-        if (this.packet_process_version(body) && this.isSupportedFirmwareVersion()) this.scheduleReload();
+        if (this.packet_process_version(body) && this.isSupportedFirmwareVersion()) {
+            this.configurationChangeRevision++;
+            this.scheduleReload();
+        }
     }
 
     private scheduleReload(): void {
-        if (this.isReloading) {
-            this.refreshAgain = true;
+        if (this.activeConfigurationTask) {
+            this.activeConfigurationTask.restartRequested = true;
             return;
         }
         if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
+        const generation = this.connectionGeneration;
         this.reloadTimer = window.setTimeout(() => {
             this.reloadTimer = null;
-            void this.runReload();
+            void this.runReload(generation);
         }, this.reloadDebounceMs);
     }
 
-    private async runReload(): Promise<void> {
-        if (this.isReloading) {
-            this.refreshAgain = true;
+    private async waitForConfigurationChangeToSettle(task: ConfigurationTask): Promise<void> {
+        let revision = this.configurationChangeRevision;
+        const deadline = Date.now() + CONFIGURATION_CHANGE_SETTLE_TIMEOUT_MS;
+        while (task.generation === this.connectionGeneration) {
+            await new Promise<void>(resolve => window.setTimeout(resolve, this.reloadDebounceMs));
+            if (revision === this.configurationChangeRevision) return;
+            if (Date.now() >= deadline) return;
+            revision = this.configurationChangeRevision;
+        }
+        throw new Error("Device disconnected abruptly");
+    }
+
+    private async runConfigurationTask<T>(
+        kind: ConfigurationTaskKind,
+        retryCount: number,
+        operation: () => Promise<T>,
+    ): Promise<T> {
+        if (this.activeConfigurationTask) {
+            throw new Error(
+                `Cannot start ${kind} configuration task while ` +
+                `${this.activeConfigurationTask.kind} configuration task is running`,
+            );
+        }
+        const task: ConfigurationTask = {
+            id: this.nextConfigurationTaskId++,
+            kind,
+            generation: this.connectionGeneration,
+            restartRequested: false,
+        };
+        this.activeConfigurationTask = task;
+        let retries = 0;
+        try {
+            while (task.generation === this.connectionGeneration) {
+                task.restartRequested = false;
+                try {
+                    const result = await operation();
+                    if (task.restartRequested) throw new ConfigurationTaskRestartError(kind);
+                    return result;
+                } catch (error) {
+                    if (task.generation !== this.connectionGeneration) throw error;
+                    const restartRequested = task.restartRequested ||
+                        error instanceof ConfigurationTaskRestartError;
+                    if (retries >= retryCount) {
+                        if (restartRequested) {
+                            throw new Error(
+                                `${kind} configuration task exceeded ${retryCount} retries`,
+                            );
+                        }
+                        throw error;
+                    }
+                    retries++;
+                    if (restartRequested) await this.waitForConfigurationChangeToSettle(task);
+                }
+            }
+            throw new Error("Device disconnected abruptly");
+        } finally {
+            // Vue may proxy the controller and nested task object, so object identity is
+            // not stable here. A scalar ID also prevents an old disconnected task from
+            // clearing a newer task created by the next connection.
+            if (this.activeConfigurationTask?.id === task.id) this.activeConfigurationTask = null;
+        }
+    }
+
+    private async runReload(generation = this.connectionGeneration): Promise<void> {
+        if (generation !== this.connectionGeneration) return;
+        if (this.activeConfigurationTask) {
+            this.activeConfigurationTask.restartRequested = true;
             return;
         }
         if (this.reloadTimer !== null) {
@@ -380,20 +482,30 @@ export class LibampKeyboardController extends KeyboardController {
         this.isReloading = true;
         this.dispatchEvent(new Event("updateDataStart"));
         try {
-            do {
-                this.refreshAgain = false;
-                await this.read_data();
-            } while (this.refreshAgain);
+            await this.runConfigurationTask(
+                "read",
+                READ_TASK_RETRY_COUNT,
+                () => this.read_data(false),
+            );
+            if (generation === this.connectionGeneration) this.dispatchEvent(new Event("updateData"));
         } catch (error) {
+            if (generation !== this.connectionGeneration) return;
             console.error("Error loading config:", error);
+            this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
         } finally {
-            this.isReloading = false;
-            this.profileSwitchReloadPending = false;
+            if (generation === this.connectionGeneration) {
+                this.isReloading = false;
+                this.profileSwitchReloadPending = false;
+                this.dispatchEvent(new Event("updateDataEnd"));
+            }
         }
     }
 
     private shouldSkipDebugRequest(): boolean {
-        return this.isReloading || this.reloadTimer !== null || this.profileSwitchReloadPending;
+        return this.activeConfigurationTask !== null ||
+            this.isReloading ||
+            this.reloadTimer !== null ||
+            this.profileSwitchReloadPending;
     }
 
     write(report: Uint8Array): number {
@@ -413,6 +525,7 @@ export class LibampKeyboardController extends KeyboardController {
     }
 
     async connect(device: HIDDevice): Promise<boolean> {
+        if (this.closePromise) await this.closePromise;
         this.device = device;
         const result = device.opened || (await device.open()) === undefined;
         if (result) {
@@ -426,17 +539,17 @@ export class LibampKeyboardController extends KeyboardController {
 
     private readonly handleDeviceDisconnect = (event: HIDConnectionEvent): void => {
         if (this.device && event.device === this.device) {
-            this.disconnect();
+            void this.disconnect();
             this.dispatchEvent(new Event("deviceDisconnected"));
         }
     };
 
-    disconnect(): void {
+    async disconnect(): Promise<void> {
         this.connectionGeneration++;
-        if (this.device) {
-            this.device.removeEventListener("inputreport", this.handleInputReport);
+        const device = this.device;
+        if (device) {
+            device.removeEventListener("inputreport", this.handleInputReport);
             navigator.hid.removeEventListener("disconnect", this.handleDeviceDisconnect);
-            if (this.device.opened) void this.device.close();
             this.device = undefined;
         }
         if (this.pendingRequest) {
@@ -447,9 +560,20 @@ export class LibampKeyboardController extends KeyboardController {
         if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
         this.reloadTimer = null;
         this.isReloading = false;
-        this.refreshAgain = false;
+        if (this.activeConfigurationTask) {
+            this.activeConfigurationTask.restartRequested = true;
+            this.activeConfigurationTask = null;
+        }
         this.profileSwitchReloadPending = false;
         this.requestQueue.clear(new Error("Device disconnected abruptly"));
+        if (device?.opened) {
+            const closePromise = device.close().catch(error => {
+                console.warn("Failed to close HID device", error);
+            });
+            this.closePromise = closePromise;
+            await closePromise;
+            if (this.closePromise === closePromise) this.closePromise = null;
+        }
     }
 
     private async _set_large_data(dataType: number, data: Uint8Array): Promise<void> {
@@ -481,7 +605,7 @@ export class LibampKeyboardController extends KeyboardController {
                 const abort = new Uint8Array(AMP_FRAME_BODY_SIZE);
                 abort[0] = LargeDataCmd.Abort;
                 try {
-                    await this.enqueueCommand(PacketCode.LargeSet, dataType, abort, 500);
+                    await this.enqueueCommand(PacketCode.LargeSet, dataType, abort, 500, true);
                 } catch {
                     // Preserve the original transfer error.
                 }
@@ -527,7 +651,7 @@ export class LibampKeyboardController extends KeyboardController {
                 const abort = new Uint8Array(AMP_FRAME_BODY_SIZE);
                 abort[0] = LargeDataCmd.Abort;
                 try {
-                    await this.enqueueCommand(PacketCode.LargeGet, dataType, abort, 500);
+                    await this.enqueueCommand(PacketCode.LargeGet, dataType, abort, 500, true);
                 } catch {
                     // Preserve the original transfer error.
                 }
@@ -920,16 +1044,20 @@ export class LibampKeyboardController extends KeyboardController {
     fetch(): void { throw new Error("Method not implemented."); }
 
     async save(): Promise<void> {
-        await this.write_config();
-        await this.write_advanced_keys();
-        await this.write_rgb_configs();
-        await this.write_keymap();
-        await this.write_dynamic_keys();
-        await this.write_macros();
-        if (this.feature.script_level !== ScriptLevel.Disable) {
-            await this.write_script_source(this.script_source);
-            if (this.feature.script_level === ScriptLevel.AOT) await this.write_script_bytecode(this.script_bytecode);
-        }
+        await this.runConfigurationTask("save", SAVE_TASK_RETRY_COUNT, async () => {
+            await this.write_config();
+            await this.write_advanced_keys();
+            await this.write_rgb_configs();
+            await this.write_keymap();
+            await this.write_dynamic_keys();
+            await this.write_macros();
+            if (this.feature.script_level !== ScriptLevel.Disable) {
+                await this.write_script_source(this.script_source);
+                if (this.feature.script_level === ScriptLevel.AOT) {
+                    await this.write_script_bytecode(this.script_bytecode);
+                }
+            }
+        });
     }
 
     private async sendEvent(event: number, keycode: number, id = 0, isVirtual = true, useKeymap = false): Promise<void> {
@@ -949,7 +1077,8 @@ export class LibampKeyboardController extends KeyboardController {
     factory_reset(): void { void this.sendEvent(0x03, Keycode.KeyboardOperation | (KeyboardKeycode.KeyboardFactoryReset << 8)); }
     enter_bootloader(): void { void this.sendEvent(0x03, Keycode.KeyboardOperation | (KeyboardKeycode.KeyboardBootloader << 8)); }
 
-    async read_data(): Promise<void> {
+    async read_data(dispatchUpdate = true): Promise<void> {
+        const generation = this.connectionGeneration;
         await this.read_config();
         if (this.feature.advanced_key_flag) await this.read_advanced_keys();
         if (this.feature.rgb_flag) await this.read_rgb_configs();
@@ -961,15 +1090,40 @@ export class LibampKeyboardController extends KeyboardController {
             await this.read_script_source();
             if (this.feature.script_level === ScriptLevel.AOT) await this.read_script_bytecode();
         }
-        this.dispatchEvent(new Event("updateData"));
+        if (dispatchUpdate && generation === this.connectionGeneration) {
+            this.dispatchEvent(new Event("updateData"));
+        }
     }
 
     async request(): Promise<void> {
+        const generation = this.connectionGeneration;
+        let reloadStarted = false;
         try {
             const version = await this.request_version();
-            if (version && this.isSupportedFirmwareVersion()) await this.runReload();
+            if (generation !== this.connectionGeneration) return;
+            if (!version) {
+                const error = new Error("Unable to read firmware version");
+                this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+                return;
+            }
+            if (!this.isSupportedFirmwareVersion()) {
+                const error = new Error(
+                    `Unsupported firmware version ${version.major}.${version.minor}.${version.patch}`,
+                );
+                this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+                return;
+            }
+            reloadStarted = true;
+            await this.runReload(generation);
         } catch (error) {
+            if (generation !== this.connectionGeneration) return;
             console.error("Error loading config:", error);
+            this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+        } finally {
+            if (generation === this.connectionGeneration && !reloadStarted) {
+                this.profileSwitchReloadPending = false;
+                this.dispatchEvent(new Event("updateDataEnd"));
+            }
         }
     }
 
@@ -1168,10 +1322,13 @@ export class LibampKeyboardController extends KeyboardController {
     get_profile_index(): number { return this.profile_index; }
 
     async set_profile_index(index: number): Promise<void> {
-        this.profile_index = index;
         this.profileSwitchReloadPending = true;
         try {
-            await this.sendEvent(0x03, Keycode.KeyboardOperation | ((index + 0x10) << 8));
+            const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
+            body[0] = index;
+            await this.enqueueCommand(PacketCode.Set, PacketData.ProfileIndex, body, 2000);
+            this.profile_index = index;
+            this.configurationChangeRevision++;
             this.scheduleReload();
         } catch (error) {
             this.profileSwitchReloadPending = false;
@@ -1181,7 +1338,12 @@ export class LibampKeyboardController extends KeyboardController {
 
     async request_version(): Promise<FirmwareVersion | null> {
         try {
-            const response = await this.enqueueCommand(PacketCode.Get, PacketData.Version);
+            const response = await this.enqueueCommand(
+                PacketCode.Get,
+                PacketData.Version,
+                new Uint8Array(AMP_FRAME_BODY_SIZE),
+                1000,
+            );
             this.packet_process_version(response);
             return this.firmware_version;
         } catch (error) {

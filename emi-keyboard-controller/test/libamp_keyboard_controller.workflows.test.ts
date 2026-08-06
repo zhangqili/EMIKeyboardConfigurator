@@ -18,6 +18,7 @@ import {
   decodeFrame,
   flushPromises,
   installMockNavigator,
+  makeFrame,
   MockHidDevice,
   responseFor,
 } from './support/hid';
@@ -155,7 +156,7 @@ describe('LibampKeyboardController V3 workflows', () => {
     const timedOut = controller.send_rgb_packet(0, new RGBConfig());
     const timeoutCheck = expect(timedOut).rejects.toThrow('Timeout waiting for seq');
     await flushPromises();
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(2000);
     await timeoutCheck;
     const disconnected = controller.send_rgb_packet(0, new RGBConfig());
     await flushPromises();
@@ -262,5 +263,87 @@ describe('LibampKeyboardController V3 workflows', () => {
     await controller.emit(event, true);
     expect(sent[0]).toMatchObject({ code: 0, type: 0, channel: 0 });
     expect(Array.from(sent[0].body.slice(0, 7))).toEqual([3, 0x67, 0x45, 0x34, 0x12, 1, 1]);
+  });
+
+  it('switches profiles through Profile Set and reloads after acknowledgement', async () => {
+    vi.useFakeTimers();
+    const controller = new LibampKeyboardController();
+    const sent: ReturnType<typeof decodeFrame>[] = [];
+    wireAutoResponder(controller, request => {
+      sent.push(request);
+      return responseFor(request, new Uint8Array(58));
+    });
+    const readData = vi.spyOn(controller, 'read_data').mockResolvedValue();
+
+    await controller.set_profile_index(2);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ code: 1, type: 6, channel: 0 });
+    expect(sent[0].body[0]).toBe(2);
+    expect(controller.get_profile_index()).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(readData).toHaveBeenCalledOnce();
+  });
+
+  it('restarts save instead of reading when configuration changes', async () => {
+    vi.useFakeTimers();
+    const controller = new LibampKeyboardController();
+    controller.advanced_keys = [];
+    controller.rgb_configs = [];
+    controller.keymap = [];
+    controller.dynamic_keys = [];
+    controller.macros = [];
+    const sent: ReturnType<typeof decodeFrame>[] = [];
+    const readData = vi.spyOn(controller, 'read_data').mockResolvedValue();
+    let interrupted = false;
+    let device!: MockHidDevice;
+    device = wireAutoResponder(controller, request => {
+      sent.push(request);
+      if (!interrupted && request.code === 1 && request.type === 7) {
+        interrupted = true;
+        const body = new Uint8Array(58);
+        new DataView(body.buffer).setUint16(2, 1, true);
+        device.emitInput(makeFrame({ channel: 0, code: 2, type: 0, body }));
+      }
+      return responseFor(request, new Uint8Array(58));
+    });
+
+    const saving = controller.save();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(200);
+    await saving;
+
+    expect(sent.filter(frame => frame.code === 1 && frame.type === 7)).toHaveLength(2);
+    expect(sent.filter(frame => frame.code === 1 && frame.type === 3)).toHaveLength(1);
+    expect(readData).not.toHaveBeenCalled();
+  });
+
+  it('stops saving after the configured restart retry count is exhausted', async () => {
+    vi.useFakeTimers();
+    const controller = new LibampKeyboardController();
+    controller.advanced_keys = [];
+    controller.rgb_configs = [];
+    controller.keymap = [];
+    controller.dynamic_keys = [];
+    controller.macros = [];
+    let configWrites = 0;
+    let device!: MockHidDevice;
+    device = wireAutoResponder(controller, request => {
+      if (request.code === 1 && request.type === 7) {
+        configWrites++;
+        const body = new Uint8Array(58);
+        new DataView(body.buffer).setUint16(2, 1, true);
+        device.emitInput(makeFrame({ channel: 0, code: 2, type: 0, body }));
+      }
+      return responseFor(request, new Uint8Array(58));
+    });
+
+    const saving = controller.save();
+    const failure = expect(saving).rejects.toThrow('save configuration task exceeded 2 retries');
+    await vi.runAllTimersAsync();
+
+    await failure;
+    expect(configWrites).toBe(3);
   });
 });

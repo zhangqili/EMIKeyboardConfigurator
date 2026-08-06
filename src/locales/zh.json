@@ -33,6 +33,8 @@
     
     "main_found_device": "连接成功",
     "main_device_not_found": "连接失败",
+    "main_device_load_failed": "读取键盘配置失败，请检查控制台日志",
+    "main_device_save_failed": "保存键盘配置失败，请检查控制台日志",
 
     "main_device_mistatch": "设备不匹配",
     "main_import_success": "导入成功",

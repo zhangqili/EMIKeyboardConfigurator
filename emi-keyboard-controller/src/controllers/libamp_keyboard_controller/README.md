@@ -93,6 +93,8 @@ The controller inherits `addEventListener()`, `removeEventListener()`, and `disp
 | --- | --- | --- |
 | `updateDataStart` | none | A supported version was accepted and a configuration reload begins. |
 | `updateData` | none | `read_data()` completed and updated the local cache. |
+| `updateDataEnd` | none | The current configuration reload ended, whether it succeeded or failed. |
+| `updateDataError` | `{ error }` | Version discovery or configuration loading failed. |
 | `updateDebugData` | `{ tick: number; updated_keys: number[] }` | A debug response updated one or more advanced-key cache entries. |
 | `consoleData` | `{ text: string; data: Uint8Array }` | A Console-channel frame arrives. `text` is UTF-8 decoded; `data` is the raw payload. |
 | `deviceDisconnected` | none | The active HID device is physically disconnected. Pending requests are cancelled first. |
@@ -155,7 +157,7 @@ The methods below operate on the existing cache and are normally used through `r
 | Layer keymap | `read_keymap()` | `write_keymap()` | Consecutive pages of at most **27** keycodes per layer. |
 | Dynamic keys | `read_dynamic_keys()` | `write_dynamic_keys()` | One request per dynamic-key index. |
 | Macros | `read_macros()` | `write_macros()` | Four macro actions per page. |
-| Active profile | `read_config_index()` | `set_profile_index(index)` | Profile switching uses a keyboard operation, then schedules a reload after acknowledgement. |
+| Active profile | `read_config_index()` | `set_profile_index(index)` | Profile switching uses Profile Set, then schedules a reload after acknowledgement. |
 
 Bulk reads and writes execute sequentially and reject on the first transport or device-status failure. This makes a resolved `save()` mean that every requested page was acknowledged.
 
@@ -163,7 +165,7 @@ Bulk reads and writes execute sequentially and reject on the first transport or 
 
 | Method | Returns | Behavior |
 | --- | --- | --- |
-| `set_profile_index(index)` | `Promise<void>` | Stores `index`, requests a firmware profile switch, and schedules a reload after acknowledgement. A failed request rejects and clears the pending-reload flag; the local index is not rolled back. |
+| `set_profile_index(index)` | `Promise<void>` | Sends Profile Set, stores `index` only after acknowledgement, and schedules a reload. A failed request rejects and clears the pending-reload flag without changing the local index. |
 | `calibrate()` | `void` | Queues the firmware calibration operation. |
 | `system_reset()` | `void` | Queues a firmware reboot. |
 | `factory_reset()` | `void` | Queues the firmware factory-reset operation. |
@@ -195,7 +197,9 @@ These methods issue one acknowledged request and return `Promise<void>`. They us
 | `send_rgb_base_packet(rgbBaseConfig)` | `IRGBBaseConfig` | Writes the RGB base configuration. |
 | `send_rgb_packet(index, rgbConfig)` | `number`, `IRGBConfig` | Writes exactly one per-key RGB configuration. |
 
-Direct packet methods reject if the device is not connected, a response has nonzero status, the request times out, or the device disconnects. The normal acknowledgement timeout is 200 ms. `send_keymap_packet()` and missing dynamic-key targets are additionally validated before transport.
+Direct packet methods reject if the device is not connected, a response has nonzero status, the request times out, or the device disconnects. The normal acknowledgement timeout is 2 seconds so synchronous profile storage recovery does not make the host abandon an in-flight request. `send_keymap_packet()` and missing dynamic-key targets are additionally validated before transport.
+
+Full configuration reads and saves are mutually exclusive restartable tasks. `READ_TASK_RETRY_COUNT` and `SAVE_TASK_RETRY_COUNT` define their additional attempt counts in the host controller. A supported version notification invalidates the active task after its current USB request settles. A read task waits for the 200 ms notification quiet period and restarts from Config GET; a save task suppresses the read and restarts from Config SET. Only a stable completed read publishes `updateData`. Large transfers issue Abort before the task restarts.
 
 `write_rgb_configs()` intentionally does not call `send_rgb_packet()` in a loop: it keeps the more efficient seven-entry RGB page encoding.
 

@@ -71,6 +71,7 @@ const dynamicKeys = ref<ekc.IDynamicKey[]>([]);
 const currentLayerIndex = ref<number>(0);
 const tabSelection = ref<string | null>("PerformancePanel");
 const waitingForUpdate = ref(false);
+const savingConfiguration = ref(false);
 
 provide('keyboardContext', {
   keyboardKeys, advancedKeys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection
@@ -86,9 +87,15 @@ const versionStatusType = computed(() => {
   return 'success';
 });
 
-const isReady = computed(() => isConnected.value && (versionStatusType.value == 'warning' || versionStatusType.value == 'success'));
+const isReady = computed(() => isConnected.value &&
+  !waitingForUpdate.value &&
+  !savingConfiguration.value &&
+  (versionStatusType.value == 'warning' || versionStatusType.value == 'success'));
 const emit = defineEmits(['updateStatus']);
-const currentStatus = computed(() => isReady.value ? 'ready' : (isConnected.value ? 'connected' : 'disconnected'));
+const currentStatus = computed(() => {
+  if (!isConnected.value) return 'disconnected';
+  return versionStatusType.value === 'error' ? 'connected' : 'ready';
+});
 watch(currentStatus, (newVal) => {
   emit('updateStatus', newVal);
 }, { immediate: true });
@@ -114,6 +121,38 @@ const splitBuffer = 4;
 const selectionTool = ref<'marquee' | 'swipe'>('swipe');
 const booleanMode = ref<'new' | 'toggle' | 'add' | 'subtract'>('toggle');
 const keyboardRenderRef = ref<any>(null);
+let subscribedController: SafeController | undefined;
+
+const handleUpdateData = (): void => { updateData(); };
+const handleUpdateDataStart = (): void => { waitingForUpdate.value = true; };
+const handleUpdateDataEnd = (): void => { waitingForUpdate.value = false; };
+const handleUpdateDataError = (event: Event): void => {
+  waitingForUpdate.value = false;
+  console.error('Failed to load device configuration', (event as CustomEvent).detail?.error);
+  message.error(t('main_device_load_failed'));
+};
+const handleDeviceDisconnected = (): void => {
+  isConnected.value = false;
+  waitingForUpdate.value = false;
+  message.error(t('device_disconnected'));
+};
+
+function subscribeController(next: SafeController): void {
+  if (subscribedController === next) return;
+  if (subscribedController) {
+    subscribedController.removeEventListener('updateData', handleUpdateData);
+    subscribedController.removeEventListener('updateDataStart', handleUpdateDataStart);
+    subscribedController.removeEventListener('updateDataEnd', handleUpdateDataEnd);
+    subscribedController.removeEventListener('updateDataError', handleUpdateDataError);
+    subscribedController.removeEventListener('deviceDisconnected', handleDeviceDisconnected);
+  }
+  subscribedController = next;
+  next.addEventListener('updateData', handleUpdateData);
+  next.addEventListener('updateDataStart', handleUpdateDataStart);
+  next.addEventListener('updateDataEnd', handleUpdateDataEnd);
+  next.addEventListener('updateDataError', handleUpdateDataError);
+  next.addEventListener('deviceDisconnected', handleDeviceDisconnected);
+}
 
 onMounted(async () => {
   if (controller.value) {
@@ -135,17 +174,19 @@ onMounted(async () => {
       });
       resizeObserver.observe(keyboardContentRef.value.firstElementChild as Element || keyboardContentRef.value);
     }
-    var layout_json: string = await controller.value.get_layout_json();
-    oscilloscopeSelectedKeys.value.length = 0;
-    await getController();
-    renderKeyboardFromJson(layout_json);
-    controller.value.addEventListener('updateData', (event: Event) => { updateData(); });
-    controller.value.addEventListener('updateDataStart', () => { waitingForUpdate.value = true; });
   }
 });
 
 onBeforeUnmount(() => {
   if (resizeObserver) resizeObserver.disconnect();
+  if (subscribedController) {
+    subscribedController.removeEventListener('updateData', handleUpdateData);
+    subscribedController.removeEventListener('updateDataStart', handleUpdateDataStart);
+    subscribedController.removeEventListener('updateDataEnd', handleUpdateDataEnd);
+    subscribedController.removeEventListener('updateDataError', handleUpdateDataError);
+    subscribedController.removeEventListener('deviceDisconnected', handleDeviceDisconnected);
+    subscribedController = undefined;
+  }
 });
 
 function handleDragEnd() {
@@ -227,8 +268,7 @@ watch(() => props.deviceName, async (newName) => {
   oscilloscopeSelectedKeys.value.length = 0;
   await getController();
   renderKeyboardFromJson(layout_json);
-  controller.value.addEventListener('updateData', (event: Event) => { updateData(); });
-  controller.value.addEventListener('updateDataStart', () => { waitingForUpdate.value = true; });
+  subscribeController(controller.value);
 }, { immediate: true });
 
 async function connect_device() {
@@ -239,29 +279,34 @@ async function connect_device() {
 }
 
 async function connectCommand() {
-  if (!controller.value) return;
+  if (!controller.value || savingConfiguration.value) return;
   if (isConnected.value) {
     await controller.value.disconnect();
     isConnected.value = false;
+    waitingForUpdate.value = false;
   } else {
-    var result = await connect_device();
-    isConnected.value = result;
-    if (isConnected.value)
-    {
-      waitingForUpdate.value = true;
-      message.success(t('main_found_device'));
-    }
-    else
-    {
+    waitingForUpdate.value = true;
+    try {
+      const result = await connect_device();
+      isConnected.value = result;
+      if (result) {
+        message.success(t('main_found_device'));
+      } else {
+        waitingForUpdate.value = false;
+        message.error(t('main_device_not_found'));
+      }
+    } catch (error) {
       waitingForUpdate.value = false;
       message.error(t('main_device_not_found'));
+      console.error('Failed to connect device', error);
     }
   }
 }
 
 async function applyCommand() {
-  if (!controller.value) return;
-  if (isConnected.value) {
+  if (!controller.value || !isReady.value) return;
+  savingConfiguration.value = true;
+  try {
     const argsString = "--no-column -m32";
     const { bytecode } = await mqjsCompile(scriptSource.value, argsString);
     scriptBytecode.value = bytecode;
@@ -276,6 +321,11 @@ async function applyCommand() {
     await controller.value.set_script_source(scriptSource.value);
     await controller.value.set_script_bytecode(scriptBytecode.value);
     await controller.value.save();
+  } catch (error) {
+    message.error(t('main_device_save_failed'));
+    console.error('Failed to save device configuration', error);
+  } finally {
+    savingConfiguration.value = false;
   }
 }
 
@@ -302,28 +352,29 @@ async function getController() {
   currentLayerIndex.value = 0;
   triggerRef(keymap);
 
-  controller.value.addEventListener('deviceDisconnected', async () => {
-    isConnected.value = false;
-    message.error(t('device_disconnected'));
-  });
 }
 
-async function updateData() {
+function updateData() {
   if (!controller.value) return;
   if (keymap.value != undefined) mapBackDynamicKey(keymap.value, dynamicKeys.value);
-  selectedProfileIndex.value = await controller.value.get_profile_index();
-  macros.value = await controller.value.get_macros();
-  scriptSource.value = await controller.value.get_script_source();
+  selectedProfileIndex.value = controller.value.get_profile_index();
+  macros.value = controller.value.get_macros();
+  scriptSource.value = controller.value.get_script_source();
   triggerRef(advancedKeys); triggerRef(keymap); triggerRef(rgbBaseConfig);
   triggerRef(rgbConfigs); triggerRef(dynamicKeys); triggerRef(selectedProfileIndex);
   triggerRef(macros); triggerRef(firmwareVersion);
-  waitingForUpdate.value = false;
 }
 
 async function handleUpdateFileValue(_value: string, option: SelectOption) {
   if (!controller.value || !isReady.value) return;
   waitingForUpdate.value = true;
-  await controller.value.set_profile_index(option.value as number);
+  try {
+    await controller.value.set_profile_index(option.value as number);
+  } catch (error) {
+    waitingForUpdate.value = false;
+    message.error(t('main_device_load_failed'));
+    console.error('Failed to switch profile', error);
+  }
 }
 
 function applyToAllKeys() {
@@ -604,7 +655,7 @@ const selectionMode = computed(() => {
 
           <n-button 
             @click="connectCommand" 
-            :disabled="(!isConnected && !controller) || isDemo" 
+            :disabled="(!isConnected && !controller) || isDemo || savingConfiguration"
             :type="isConnected ? 'error' : 'primary'" 
             :secondary="isConnected"
             style="transition: all 0.3s;"
@@ -613,7 +664,7 @@ const selectionMode = computed(() => {
             <SmoothSpan :text="isDemo ? t('demo_mode', '演示模式') : (isConnected ? t('toolbar_disconnect') : t('toolbar_connect'))" />
           </n-button>
         
-          <n-button @click="applyCommand" :disabled="!isReady">
+          <n-button @click="applyCommand" :disabled="!isReady" :loading="savingConfiguration">
             {{ t('toolbar_apply') }}
           </n-button>
           <n-button  v-if="files.length > 0" @click="controller?.flash();" :disabled="!isReady">
