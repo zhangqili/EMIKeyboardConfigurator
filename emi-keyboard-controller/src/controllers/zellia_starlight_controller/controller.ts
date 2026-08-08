@@ -12,6 +12,7 @@ export class ZelliaStarlightController extends LibampKeyboardController {
         this.device = undefined;
         this.reset_to_default();
         this.feature.rgb_flag = true;
+        this.feature.polling_rate = 8000;
     }
 
     async detect(silent: boolean = false): Promise<HIDDevice[]> {

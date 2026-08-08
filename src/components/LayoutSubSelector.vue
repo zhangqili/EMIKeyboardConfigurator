@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, defineEmits } from "vue";
+import { computed, reactive, ref } from "vue";
 import Key from "./Key.vue";
 import * as kle from "@ijprest/kle-serial";
 import { KeyConfig } from "@/apis/utils";

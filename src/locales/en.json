@@ -6,6 +6,7 @@
     "toolbar_device_flash_configuration": "Flash configuration",
     "toolbar_settings": "Settings",
     "toolbar_select_device": "Select device",
+    "toolbar_theme_color": "Theme color",
 
     "main_tabs_profile": "Profile",
     "main_tabs_performance": "Performance",
@@ -33,6 +34,8 @@
 
     "main_found_device": "Found device",
     "main_device_not_found": "Device not found",
+    "main_device_load_failed": "Failed to load keyboard configuration; check the console log",
+    "main_device_save_failed": "Failed to save keyboard configuration; check the console log",
 
     "main_device_mistatch": "Device mismatch",
     "main_import_success": "Profile imported",
@@ -263,6 +266,16 @@
     "macro_panel_event" : "Event",
     "macro_panel_binding" : "Binding",
     "macro_panel_action" : "Actions",
+    "macro_panel_sort_asc" : "Ascending",
+    "macro_panel_sort_desc" : "Descending",
+    "macro_panel_limit_reached" : "Macro has reached its maximum length",
+    "macro_panel_recorder_title" : "Macro recorder",
+    "macro_panel_recorder_ready" : "Hover here to start recording",
+    "macro_panel_recorder_active" : "Recording — move away to stop",
+    "macro_panel_recorder_hint" : "Keyboard and mouse-button events are added to the current macro",
+    "macro_panel_recorder_full" : "This macro has reached its maximum length",
+    "macro_panel_recorder_events" : "events",
+    "macro_panel_recorder_limit" : "Macro limit reached; recording stopped",
 
     "keyboard_render_tool_marquee": "Marquee Tool",
     "keyboard_render_tool_swipe": "Swipe Tool",

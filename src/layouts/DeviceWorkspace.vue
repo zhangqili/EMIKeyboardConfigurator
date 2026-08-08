@@ -42,7 +42,7 @@ const props = defineProps<{
 const controller = computed(() => props.controller);
 const { t } = useI18n();
 const store = useMainStore();
-const { themeName, lang } = storeToRefs(store);
+const { themeName, themePrimaryColors, themePrimaryColor, lang } = storeToRefs(store);
 const message = useMessage();
 
 const isConnected = ref<boolean>(false);
@@ -71,6 +71,7 @@ const dynamicKeys = ref<ekc.IDynamicKey[]>([]);
 const currentLayerIndex = ref<number>(0);
 const tabSelection = ref<string | null>("PerformancePanel");
 const waitingForUpdate = ref(false);
+const savingConfiguration = ref(false);
 
 provide('keyboardContext', {
   keyboardKeys, advancedKeys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection
@@ -86,9 +87,15 @@ const versionStatusType = computed(() => {
   return 'success';
 });
 
-const isReady = computed(() => isConnected.value && (versionStatusType.value == 'warning' || versionStatusType.value == 'success'));
+const isReady = computed(() => isConnected.value &&
+  !waitingForUpdate.value &&
+  !savingConfiguration.value &&
+  (versionStatusType.value == 'warning' || versionStatusType.value == 'success'));
 const emit = defineEmits(['updateStatus']);
-const currentStatus = computed(() => isReady.value ? 'ready' : (isConnected.value ? 'connected' : 'disconnected'));
+const currentStatus = computed(() => {
+  if (!isConnected.value) return 'disconnected';
+  return versionStatusType.value === 'error' ? 'connected' : 'ready';
+});
 watch(currentStatus, (newVal) => {
   emit('updateStatus', newVal);
 }, { immediate: true });
@@ -114,6 +121,38 @@ const splitBuffer = 4;
 const selectionTool = ref<'marquee' | 'swipe'>('swipe');
 const booleanMode = ref<'new' | 'toggle' | 'add' | 'subtract'>('toggle');
 const keyboardRenderRef = ref<any>(null);
+let subscribedController: SafeController | undefined;
+
+const handleUpdateData = (): void => { updateData(); };
+const handleUpdateDataStart = (): void => { waitingForUpdate.value = true; };
+const handleUpdateDataEnd = (): void => { waitingForUpdate.value = false; };
+const handleUpdateDataError = (event: Event): void => {
+  waitingForUpdate.value = false;
+  console.error('Failed to load device configuration', (event as CustomEvent).detail?.error);
+  message.error(t('main_device_load_failed'));
+};
+const handleDeviceDisconnected = (): void => {
+  isConnected.value = false;
+  waitingForUpdate.value = false;
+  message.error(t('device_disconnected'));
+};
+
+function subscribeController(next: SafeController): void {
+  if (subscribedController === next) return;
+  if (subscribedController) {
+    subscribedController.removeEventListener('updateData', handleUpdateData);
+    subscribedController.removeEventListener('updateDataStart', handleUpdateDataStart);
+    subscribedController.removeEventListener('updateDataEnd', handleUpdateDataEnd);
+    subscribedController.removeEventListener('updateDataError', handleUpdateDataError);
+    subscribedController.removeEventListener('deviceDisconnected', handleDeviceDisconnected);
+  }
+  subscribedController = next;
+  next.addEventListener('updateData', handleUpdateData);
+  next.addEventListener('updateDataStart', handleUpdateDataStart);
+  next.addEventListener('updateDataEnd', handleUpdateDataEnd);
+  next.addEventListener('updateDataError', handleUpdateDataError);
+  next.addEventListener('deviceDisconnected', handleDeviceDisconnected);
+}
 
 onMounted(async () => {
   if (controller.value) {
@@ -135,17 +174,19 @@ onMounted(async () => {
       });
       resizeObserver.observe(keyboardContentRef.value.firstElementChild as Element || keyboardContentRef.value);
     }
-    var layout_json: string = await controller.value.get_layout_json();
-    oscilloscopeSelectedKeys.value.length = 0;
-    await getController();
-    renderKeyboardFromJson(layout_json);
-    controller.value.addEventListener('updateData', (event: Event) => { updateData(); });
-    controller.value.addEventListener('updateDataStart', () => { waitingForUpdate.value = true; });
   }
 });
 
 onBeforeUnmount(() => {
   if (resizeObserver) resizeObserver.disconnect();
+  if (subscribedController) {
+    subscribedController.removeEventListener('updateData', handleUpdateData);
+    subscribedController.removeEventListener('updateDataStart', handleUpdateDataStart);
+    subscribedController.removeEventListener('updateDataEnd', handleUpdateDataEnd);
+    subscribedController.removeEventListener('updateDataError', handleUpdateDataError);
+    subscribedController.removeEventListener('deviceDisconnected', handleDeviceDisconnected);
+    subscribedController = undefined;
+  }
 });
 
 function handleDragEnd() {
@@ -184,6 +225,21 @@ function toggleCollapse() {
 }
 
 const themeLabelMap = computed(() => ({ dark: t('light'), light: t('dark') } satisfies Record<string, string>));
+const themeColorPickerVisible = ref(false);
+const themeColorOptions = [
+  { light: '#18a058', dark: '#63e2b7' },
+  { light: '#2080f0', dark: '#70c0e8' },
+  { light: '#7c3aed', dark: '#c2a5f5' },
+  { light: '#d03050', dark: '#e88080' },
+  { light: '#f0a020', dark: '#f2c97d' },
+  { light: '#0891b2', dark: '#63e2e2' },
+];
+
+function applyThemeColorOption(option: { light: string; dark: string }) {
+  themePrimaryColors.value = { ...option };
+  themeColorPickerVisible.value = false;
+}
+
 const keyboard_layout = ref({ json: undefined, text: JSON.stringify(kle.Serial.deserialize([]), null, 2) });
 var files = ref<{ label: string; value: number }[]>([]);
 
@@ -227,8 +283,7 @@ watch(() => props.deviceName, async (newName) => {
   oscilloscopeSelectedKeys.value.length = 0;
   await getController();
   renderKeyboardFromJson(layout_json);
-  controller.value.addEventListener('updateData', (event: Event) => { updateData(); });
-  controller.value.addEventListener('updateDataStart', () => { waitingForUpdate.value = true; });
+  subscribeController(controller.value);
 }, { immediate: true });
 
 async function connect_device() {
@@ -239,29 +294,34 @@ async function connect_device() {
 }
 
 async function connectCommand() {
-  if (!controller.value) return;
+  if (!controller.value || savingConfiguration.value) return;
   if (isConnected.value) {
     await controller.value.disconnect();
     isConnected.value = false;
+    waitingForUpdate.value = false;
   } else {
-    var result = await connect_device();
-    isConnected.value = result;
-    if (isConnected.value)
-    {
-      waitingForUpdate.value = true;
-      message.success(t('main_found_device'));
-    }
-    else
-    {
+    waitingForUpdate.value = true;
+    try {
+      const result = await connect_device();
+      isConnected.value = result;
+      if (result) {
+        message.success(t('main_found_device'));
+      } else {
+        waitingForUpdate.value = false;
+        message.error(t('main_device_not_found'));
+      }
+    } catch (error) {
       waitingForUpdate.value = false;
       message.error(t('main_device_not_found'));
+      console.error('Failed to connect device', error);
     }
   }
 }
 
 async function applyCommand() {
-  if (!controller.value) return;
-  if (isConnected.value) {
+  if (!controller.value || !isReady.value) return;
+  savingConfiguration.value = true;
+  try {
     const argsString = "--no-column -m32";
     const { bytecode } = await mqjsCompile(scriptSource.value, argsString);
     scriptBytecode.value = bytecode;
@@ -276,6 +336,11 @@ async function applyCommand() {
     await controller.value.set_script_source(scriptSource.value);
     await controller.value.set_script_bytecode(scriptBytecode.value);
     await controller.value.save();
+  } catch (error) {
+    message.error(t('main_device_save_failed'));
+    console.error('Failed to save device configuration', error);
+  } finally {
+    savingConfiguration.value = false;
   }
 }
 
@@ -302,28 +367,29 @@ async function getController() {
   currentLayerIndex.value = 0;
   triggerRef(keymap);
 
-  controller.value.addEventListener('deviceDisconnected', async () => {
-    isConnected.value = false;
-    message.error(t('device_disconnected'));
-  });
 }
 
-async function updateData() {
+function updateData() {
   if (!controller.value) return;
   if (keymap.value != undefined) mapBackDynamicKey(keymap.value, dynamicKeys.value);
-  selectedProfileIndex.value = await controller.value.get_profile_index();
-  macros.value = await controller.value.get_macros();
-  scriptSource.value = await controller.value.get_script_source();
+  selectedProfileIndex.value = controller.value.get_profile_index();
+  macros.value = controller.value.get_macros();
+  scriptSource.value = controller.value.get_script_source();
   triggerRef(advancedKeys); triggerRef(keymap); triggerRef(rgbBaseConfig);
   triggerRef(rgbConfigs); triggerRef(dynamicKeys); triggerRef(selectedProfileIndex);
   triggerRef(macros); triggerRef(firmwareVersion);
-  waitingForUpdate.value = false;
 }
 
 async function handleUpdateFileValue(_value: string, option: SelectOption) {
   if (!controller.value || !isReady.value) return;
   waitingForUpdate.value = true;
-  await controller.value.set_profile_index(option.value as number);
+  try {
+    await controller.value.set_profile_index(option.value as number);
+  } catch (error) {
+    waitingForUpdate.value = false;
+    message.error(t('main_device_load_failed'));
+    console.error('Failed to switch profile', error);
+  }
 }
 
 function applyToAllKeys() {
@@ -604,7 +670,7 @@ const selectionMode = computed(() => {
 
           <n-button 
             @click="connectCommand" 
-            :disabled="(!isConnected && !controller) || isDemo" 
+            :disabled="(!isConnected && !controller) || isDemo || savingConfiguration"
             :type="isConnected ? 'error' : 'primary'" 
             :secondary="isConnected"
             style="transition: all 0.3s;"
@@ -613,7 +679,7 @@ const selectionMode = computed(() => {
             <SmoothSpan :text="isDemo ? t('demo_mode', '演示模式') : (isConnected ? t('toolbar_disconnect') : t('toolbar_connect'))" />
           </n-button>
         
-          <n-button @click="applyCommand" :disabled="!isReady">
+          <n-button @click="applyCommand" :disabled="!isReady" :loading="savingConfiguration">
             {{ t('toolbar_apply') }}
           </n-button>
           <n-button  v-if="files.length > 0" @click="controller?.flash();" :disabled="!isReady">
@@ -625,6 +691,42 @@ const selectionMode = computed(() => {
         </n-flex>
       
         <n-flex :align="'center'">
+          <n-color-picker
+            v-model:value="themePrimaryColor"
+            v-model:show="themeColorPickerVisible"
+            placement="bottom-end"
+            :show-alpha="false"
+            :modes="['hex']"
+          >
+            <template #trigger="{ value, onClick, ref: triggerRef }">
+              <n-button
+                :ref="triggerRef"
+                circle
+                quaternary
+                :title="t('toolbar_theme_color')"
+                :aria-label="t('toolbar_theme_color')"
+                @click="onClick"
+              >
+                <span class="theme-color-swatch" :style="{ backgroundColor: value || themePrimaryColor }" />
+              </n-button>
+            </template>
+            <template #action>
+              <div class="theme-color-options">
+                <button
+                  v-for="option in themeColorOptions"
+                  :key="`${option.light}-${option.dark}`"
+                  class="theme-color-option"
+                  :class="{ 'is-active': option.light === themePrimaryColors.light && option.dark === themePrimaryColors.dark }"
+                  :title="`${t('light')}: ${option.light} · ${t('dark')}: ${option.dark}`"
+                  type="button"
+                  @click="applyThemeColorOption(option)"
+                >
+                  <span :style="{ backgroundColor: option.light }" />
+                  <span :style="{ backgroundColor: option.dark }" />
+                </button>
+              </div>
+            </template>
+          </n-color-picker>
           <n-button @click="handleThemeUpdate">
             {{ themeLabelMap[themeName as 'light' | 'dark'] }}
           </n-button>
@@ -791,7 +893,8 @@ const selectionMode = computed(() => {
                 v-model:macros="macros"
                 v-model:keyboardConfig="keyboardConfig"
                 :controller="controller"
-                :readme-markdown="readmeMarkdown"/>
+                :readme-markdown="readmeMarkdown"
+                :polling-rate="firmwareFeature.polling_rate"/>
               </Transition>
             </div>
           </template>
@@ -879,4 +982,9 @@ const selectionMode = computed(() => {
 .handle-bar.active { background-color: #18a058; }
 .toggle-btn { cursor: pointer; display: flex; align-items: center; color: #666; padding: 4px; border-radius: 4px; }
 .toggle-btn:hover { background-color: rgba(0, 0, 0, 0.05); }
+.theme-color-swatch { display: block; width: 20px; height: 20px; box-sizing: border-box; border: 2px solid var(--n-border-color); border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(255 255 255 / 20%), 0 1px 4px rgb(0 0 0 / 15%); }
+.theme-color-options { display: grid; grid-template-columns: repeat(3, 1fr); width: 180px; gap: 6px; padding-top: 4px; }
+.theme-color-option { display: flex; height: 22px; padding: 0; overflow: hidden; border: 1px solid var(--n-border-color); border-radius: var(--n-border-radius); background: transparent; cursor: pointer; }
+.theme-color-option span { flex: 1; }
+.theme-color-option.is-active { outline: 2px solid var(--n-primary-color); outline-offset: 1px; }
 </style>

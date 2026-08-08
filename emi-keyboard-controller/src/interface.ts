@@ -842,12 +842,14 @@ export interface IFeature {
     advanced_key_flag : boolean;
     rgb_flag : boolean;
     script_level : ScriptLevel;
+    polling_rate : number;
 }
 
 export class Feature implements IFeature {
     script_level: ScriptLevel = ScriptLevel.Disable;
     advanced_key_flag: boolean = false;
     rgb_flag: boolean = false;
+    polling_rate: number = 1000;
 }
 
 

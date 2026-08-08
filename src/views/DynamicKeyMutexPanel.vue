@@ -14,19 +14,7 @@ const message = useMessage();
 const store = useMainStore();
 
 const dynamic_key_mutex = defineModel<ekc.IDynamicKeyMutex>("dynamicKey",{ 
-  default: {
-    key:[
-      {
-        binding: 0,
-        id:0
-      },
-      {
-        binding: 0,
-        id:0
-      }
-    ],
-    mode: ekc.DynamicKeyMutexMode.DKMutexDistancePriority,
-  }
+  default: () => new ekc.DynamicKeyMutex()
 });
 
 const dynamic_key_mutex_modes = computed(()=>
@@ -76,8 +64,8 @@ const dynamic_key_mutex_switch = computed<boolean>({
 
 </script>
 <template>
-<n-form label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-  <n-form-item :label="t('key')">
+<n-form class="mutex-layout" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+  <n-form-item class="mutex-target" :label="t('key')">
     <div v-if="dynamic_key_mutex?.target_keys_location?.length > 0" class="keyboard no-select" style="height: 54px; width: 108px; position: relative;">
       
       <PlainKey 
@@ -99,15 +87,15 @@ const dynamic_key_mutex_switch = computed<boolean>({
       <span style="color: var(--n-text-color-3); font-size: 13px;">{{ t('dynamic_key_mutex_panel_please_select_2_keys') }}</span>
     </div>
   </n-form-item>
-  <n-form-item :label="t('dynamic_key_mutex_panel_priority_mode')">
-    <n-radio-group v-model:value="dynamic_key_mutex_mode" name="radiobuttongroup1">
+  <n-form-item class="mutex-priority" :label="t('dynamic_key_mutex_panel_priority_mode')">
+    <n-radio-group v-model:value="dynamic_key_mutex_mode" name="radiobuttongroup1" class="mutex-mode-group" size="small">
       <n-radio-button v-for="mode in dynamic_key_mutex_modes" :key="mode.value" :value="mode.value" :label="mode.label" />
-    </n-radio-group> 
+    </n-radio-group>
   </n-form-item>
-  <n-form-item :label="t('dynamic_key_mutex_panel_always')">
+  <n-form-item class="mutex-always" :label="t('dynamic_key_mutex_panel_always')">
     <n-switch v-model:value="dynamic_key_mutex_switch"/>
   </n-form-item>
-  <n-form-item :label="t('dynamic_key_mutex_panel_key_bindings')">
+  <n-form-item class="mutex-bindings" :label="t('dynamic_key_mutex_panel_key_bindings')">
     <div class="keyboard no-select" style="height: 54px;">
       <KeyEditCell v-for="(item,index) in dynamic_key_mutex.bindings" :x=index
         v-model:value="dynamic_key_mutex.bindings[index]"></KeyEditCell>
@@ -117,4 +105,21 @@ const dynamic_key_mutex_switch = computed<boolean>({
 </template>
 
 <style scoped>
+.mutex-layout {
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-areas:
+    "target priority priority priority"
+    "always bindings bindings bindings";
+  align-items: flex-start;
+  gap: 16px;
+}
+.mutex-layout :deep(.n-form-item) { margin-bottom: 0; }
+.mutex-target, .mutex-priority, .mutex-always, .mutex-bindings { min-width: 0; }
+.mutex-target { grid-area: target; }
+.mutex-priority { grid-area: priority; }
+.mutex-always { grid-area: always; }
+.mutex-bindings { grid-area: bindings; }
+.mutex-mode-group { display: flex; flex-wrap: nowrap; white-space: nowrap; }
 </style>

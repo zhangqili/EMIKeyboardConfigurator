@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, type Ref } from 'vue'
-import { NSpace, NCard, NRadioGroup, NRadioButton, NForm, NFormItem, NInputNumber, NCollapse, NCollapseItem } from 'naive-ui'
+import { NCard, NForm, NFormItem, NInputNumber, NCollapse, NCollapseItem } from 'naive-ui'
 import { useI18n } from "vue-i18n";
 import * as ekc from 'emi-keyboard-controller';
 
@@ -64,124 +64,203 @@ const modes = computed(()=> [
   { value: ekc.KeyMode.KeyAnalogRapidMode, label: t('performance_panel_analog_rapid') },
   { value: ekc.KeyMode.KeyAnalogSpeedMode, label: t('performance_panel_analog_speed') }
 ]);
+
+function selectMode(nextMode: ekc.KeyMode) {
+  if (mode.value !== nextMode) mode.value = nextMode;
+}
 </script>
 
 <template>
-  <n-card style="height: 100%;">
-    <div v-if="props.selectedKeys.length === 0" style="height: 100%; display: flex; align-items: center; justify-content: center;">
+  <n-card class="performance-panel" content-style="height: 100%; padding: 16px; display: flex; flex-direction: column; overflow: hidden;">
+    <div v-if="props.selectedKeys.length === 0" class="empty-state">
       <n-empty :description="t('common_please_select_key')" />
     </div>
-    <n-space v-else vertical>
-      
-      <div style="display: flex; align-items: center; gap: 12px;">
-        <n-radio-group v-model:value="mode">
-          <n-radio-button v-for="m in modes" :key="m.value" :value="m.value" :label="m.label" />
-        </n-radio-group>
-        
-        <span v-if="mode === null" style="color: var(--n-text-color-3); font-size: 13px;">
-          * {{ t('common_multiple_modes') }}
-        </span>
+    <div v-else class="performance-workspace">
+      <div class="mode-layout">
+      <div class="mode-cards" :class="{ 'is-mixed': mode === null }">
+        <n-card
+          v-for="m in modes"
+          :key="m.value"
+          class="mode-card"
+          :class="{ 'is-active': mode === m.value }"
+          content-style="padding: 0; flex: 1; min-height: 0; display: flex; flex-direction: column;"
+        >
+          <button
+            type="button"
+            class="mode-card-trigger"
+            :aria-pressed="mode === m.value"
+            @click="selectMode(m.value)"
+          >
+            <span class="mode-card-title">{{ m.label }}</span>
+          </button>
+
+          <Transition name="mode-card-content">
+            <div v-if="mode === m.value" class="mode-card-content" @click.stop>
+              <div v-if="m.value === ekc.KeyMode.KeyDigitalMode" class="digital-mode-copy">
+                {{ t('performance_panel_digital') }}
+              </div>
+
+              <template v-else>
+                <n-form class="mode-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+                <n-form-item v-if="m.value === ekc.KeyMode.KeyAnalogNormalMode" :label="t('performance_panel_activation_value')">
+                  <n-input-number
+                    v-model:value="activation_value"
+                    :placeholder="activation_value === null ? t('common_multiple_values') : t('performance_panel_activation_value')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item v-if="m.value === ekc.KeyMode.KeyAnalogNormalMode" :label="t('performance_panel_deactivation_value')">
+                  <n-input-number
+                    v-model:value="deactivation_value"
+                    :placeholder="deactivation_value === null ? t('common_multiple_values') : t('performance_panel_deactivation_value')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item v-if="m.value === ekc.KeyMode.KeyAnalogRapidMode" :label="t('performance_panel_trigger_distance')">
+                  <n-input-number
+                    v-model:value="trigger_distance"
+                    :placeholder="trigger_distance === null ? t('common_multiple_values') : t('performance_panel_trigger_distance')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item v-if="m.value === ekc.KeyMode.KeyAnalogRapidMode" :label="t('performance_panel_release_distance')">
+                  <n-input-number
+                    v-model:value="release_distance"
+                    :placeholder="release_distance === null ? t('common_multiple_values') : t('performance_panel_release_distance')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item v-if="m.value === ekc.KeyMode.KeyAnalogSpeedMode" :label="t('performance_panel_trigger_speed')">
+                  <n-input-number
+                    v-model:value="trigger_speed"
+                    :placeholder="trigger_speed === null ? t('common_multiple_values') : t('performance_panel_trigger_speed')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item v-if="m.value === ekc.KeyMode.KeyAnalogSpeedMode" :label="t('performance_panel_release_speed')">
+                  <n-input-number
+                    v-model:value="release_speed"
+                    :placeholder="release_speed === null ? t('common_multiple_values') : t('performance_panel_release_speed')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item :label="t('performance_panel_upper_deadzone')">
+                  <n-input-number
+                    v-model:value="upper_deadzone"
+                    :placeholder="upper_deadzone === null ? t('common_multiple_values') : t('performance_panel_upper_deadzone')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+
+                <n-form-item :label="t('performance_panel_lower_deadzone')">
+                  <n-input-number
+                    v-model:value="lower_deadzone"
+                    :placeholder="lower_deadzone === null ? t('common_multiple_values') : t('performance_panel_lower_deadzone')"
+                    :min="0" :max="100"
+                  >
+                    <template #suffix>%</template>
+                  </n-input-number>
+                </n-form-item>
+                </n-form>
+
+                <n-collapse class="advanced-options">
+                  <n-collapse-item :title="t('performance_panel_advanced_options')">
+                    <n-form class="mode-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+                      <n-form-item :label="t('performance_panel_upper_bound')">
+                        <n-input-number v-model:value="upper_bound" :placeholder="upper_bound === null ? t('common_multiple_values') : t('performance_panel_upper_bound')" />
+                      </n-form-item>
+                      <n-form-item :label="t('performance_panel_lower_bound')">
+                        <n-input-number v-model:value="lower_bound" :placeholder="lower_bound === null ? t('common_multiple_values') : t('performance_panel_lower_bound')" />
+                      </n-form-item>
+                    </n-form>
+                  </n-collapse-item>
+                </n-collapse>
+              </template>
+            </div>
+          </Transition>
+        </n-card>
       </div>
-
-      <n-form inline label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-        
-        <n-form-item v-if="mode === ekc.KeyMode.KeyAnalogNormalMode" :label="t('performance_panel_activation_value')">
-          <n-input-number 
-            v-model:value="activation_value" 
-            :placeholder="activation_value === null ?t('common_multiple_values') : t('performance_panel_activation_value')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-        
-        <n-form-item v-if="mode === ekc.KeyMode.KeyAnalogNormalMode" :label="t('performance_panel_deactivation_value')">
-          <n-input-number 
-            v-model:value="deactivation_value" 
-            :placeholder="deactivation_value === null ? t('common_multiple_values') : t('performance_panel_deactivation_value')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-
-        <n-form-item v-if="mode === ekc.KeyMode.KeyAnalogRapidMode" :label="t('performance_panel_trigger_distance')">
-          <n-input-number 
-            v-model:value="trigger_distance" 
-            :placeholder="trigger_distance === null ? t('common_multiple_values') : t('performance_panel_trigger_distance')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-        
-        <n-form-item v-if="mode === ekc.KeyMode.KeyAnalogRapidMode" :label="t('performance_panel_release_distance')">
-          <n-input-number 
-            v-model:value="release_distance" 
-            :placeholder="release_distance === null ? t('common_multiple_values') : t('performance_panel_release_distance')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-
-        <n-form-item v-if="mode === ekc.KeyMode.KeyAnalogSpeedMode" :label="t('performance_panel_trigger_speed')">
-          <n-input-number 
-            v-model:value="trigger_speed" 
-            :placeholder="trigger_speed === null ? t('common_multiple_values') : t('performance_panel_trigger_speed')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-        
-        <n-form-item v-if="mode === ekc.KeyMode.KeyAnalogSpeedMode" :label="t('performance_panel_release_speed')">
-          <n-input-number 
-            v-model:value="release_speed" 
-            :placeholder="release_speed === null ? t('common_multiple_values') : t('performance_panel_release_speed')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-
-        <n-form-item v-if="mode !== ekc.KeyMode.KeyDigitalMode && mode !== null" :label="t('performance_panel_upper_deadzone')">
-          <n-input-number 
-            v-model:value="upper_deadzone" 
-            :placeholder="upper_deadzone === null ? t('common_multiple_values') : t('performance_panel_upper_deadzone')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-        
-        <n-form-item v-if="mode !== ekc.KeyMode.KeyDigitalMode && mode !== null" :label="t('performance_panel_lower_deadzone')">
-          <n-input-number 
-            v-model:value="lower_deadzone" 
-            :placeholder="lower_deadzone === null ? t('common_multiple_values') : t('performance_panel_lower_deadzone')" 
-            :min="0" :max="100" 
-          >
-            <template #suffix>%</template>
-          </n-input-number>
-        </n-form-item>
-
-      </n-form>
-
-      <n-collapse v-if="mode !== ekc.KeyMode.KeyDigitalMode && mode !== null">
-        <n-collapse-item :title="t('performance_panel_advanced_options')">
-          <n-form inline label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-            <n-form-item :label="t('performance_panel_upper_bound')">
-              <n-input-number v-model:value="upper_bound" :placeholder="upper_bound === null ? t('common_multiple_values') : t('performance_panel_upper_bound')"/>
-            </n-form-item>
-            <n-form-item :label="t('performance_panel_lower_bound')">
-              <n-input-number v-model:value="lower_bound" :placeholder="lower_bound === null ? t('common_multiple_values') : t('performance_panel_lower_bound')"/>
-            </n-form-item>
-          </n-form>
-        </n-collapse-item>
-      </n-collapse>
-
-    </n-space>
+        <p v-if="mode === null" class="mixed-mode-hint">
+          * {{ t('common_multiple_modes') }}
+        </p>
+      </div>
+    </div>
   </n-card>
 </template>
 
-<style></style>
+<style scoped>
+.performance-panel { height: 100%; }
+.empty-state { height: 100%; display: flex; align-items: center; justify-content: center; }
+.performance-workspace { flex: 1; min-height: 0; }
+.mode-layout { height: 100%; min-height: 0; display: flex; gap: 12px; }
+.mixed-mode-hint { flex: 0 0 auto; align-self: flex-start; margin: 0; color: var(--n-text-color); font-size: 13px; }
+.mode-cards { flex: 1; min-height: 0; display: flex; gap: 12px; overflow: hidden; }
+.mode-cards.is-mixed { flex: 0 1 auto; }
+.mode-card {
+  flex: 0 0 58px;
+  min-width: 58px;
+  height: 100%;
+  overflow: hidden;
+  transition: flex 0.32s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.2s ease;
+}
+.mode-card :deep(.n-card__content) { height: 100%; box-sizing: border-box; }
+.mode-card.is-active { flex: 1 1 0; min-width: 0; box-shadow: inset 0 0 0 1px var(--n-color-target); }
+.mode-card:not(.is-active):hover { box-shadow: inset 0 0 0 2px var(--n-color-target); }
+.mode-card:not(.is-active):hover .mode-card-trigger { background: color-mix(in srgb, var(--n-color-target) 13%, var(--n-color)); color: var(--n-color-target); }
+.mode-card-trigger {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--n-text-color);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.mode-card:not(.is-active) .mode-card-trigger { justify-content: flex-start; flex-direction: column; }
+.mode-card-title { font-weight: 600; white-space: nowrap; }
+.mode-card:not(.is-active) .mode-card-title { writing-mode: vertical-rl; }
+.mode-card.is-active .mode-card-trigger { min-height: auto; border-bottom: 1px solid var(--n-border-color); color: var(--n-text-color); }
+.mode-card-content { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.mode-card-content-enter-active { transition: opacity 0.2s ease 0.12s, transform 0.28s cubic-bezier(0.2, 0, 0, 1) 0.12s; }
+.mode-card-content-leave-active { transition: opacity 0.12s ease, transform 0.16s ease; }
+.mode-card-content-enter-from, .mode-card-content-leave-to { opacity: 0; transform: translateX(12px); }
+.mode-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+.mode-form :deep(.n-form-item) { margin-bottom: 16px; }
+.mode-form :deep(.n-input-number) { width: 100%; }
+.advanced-options { margin-top: 4px; }
+.digital-mode-copy { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--n-text-color); }
+
+@media (max-width: 760px) {
+  .mode-cards { gap: 8px; }
+  .mode-card { flex-basis: 46px; min-width: 46px; }
+  .mode-card-trigger { padding: 10px; }
+  .mode-card-content { padding: 12px; }
+  .mode-form { grid-template-columns: 1fr; }
+}
+</style>

@@ -6,6 +6,7 @@
     "toolbar_device_flash_configuration": "保存配置至板载Flash",
     "toolbar_settings": "设置",
     "toolbar_select_device": "选择设备",
+    "toolbar_theme_color": "主题色",
 
     "main_tabs_profile": "配置文件",
     "main_tabs_performance": "性能",
@@ -33,6 +34,8 @@
     
     "main_found_device": "连接成功",
     "main_device_not_found": "连接失败",
+    "main_device_load_failed": "读取键盘配置失败，请检查控制台日志",
+    "main_device_save_failed": "保存键盘配置失败，请检查控制台日志",
 
     "main_device_mistatch": "设备不匹配",
     "main_import_success": "导入成功",
@@ -195,6 +198,16 @@
     "macro_panel_event" : "事件",
     "macro_panel_binding" : "绑定",
     "macro_panel_action" : "动作",
+    "macro_panel_sort_asc" : "升序",
+    "macro_panel_sort_desc" : "降序",
+    "macro_panel_limit_reached" : "宏已达到最大长度",
+    "macro_panel_recorder_title" : "宏录制",
+    "macro_panel_recorder_ready" : "移入此区域开始录制",
+    "macro_panel_recorder_active" : "正在录制，移出即停止",
+    "macro_panel_recorder_hint" : "键盘和鼠标按键会自动加入当前宏",
+    "macro_panel_recorder_full" : "当前宏已达到最大长度",
+    "macro_panel_recorder_events" : "个动作",
+    "macro_panel_recorder_limit" : "宏已达到最大长度，录制已停止",
 
     "script_panel_title" : "脚本",
     "demo_js" : "例程",

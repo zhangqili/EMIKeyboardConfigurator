@@ -93,6 +93,8 @@ The controller inherits `addEventListener()`, `removeEventListener()`, and `disp
 | --- | --- | --- |
 | `updateDataStart` | none | A supported version was accepted and a configuration reload begins. |
 | `updateData` | none | `read_data()` completed and updated the local cache. |
+| `updateDataEnd` | none | A configuration reload finished, whether it succeeded or failed. |
+| `updateDataError` | `{ error: unknown }` | A configuration reload failed; `error` is the exception that aborted the reload. |
 | `updateDebugData` | `{ tick: number; updated_keys: number[] }` | A debug response updated one or more advanced-key cache entries. |
 | `consoleData` | `{ text: string; data: Uint8Array }` | A Console-channel frame arrives. `text` is UTF-8 decoded; `data` is the raw payload. |
 | `deviceDisconnected` | none | The active HID device is physically disconnected. Pending requests are cancelled first. |

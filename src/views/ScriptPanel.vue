@@ -25,7 +25,7 @@ const compileStdout = ref('');
 const compileStderr = ref('');
 
 const scriptBytecode = defineModel<Uint8Array>("scriptBytecode",{ 
-  default: new Uint8Array()
+  default: () => new Uint8Array()
 });
 
 const scriptSource = defineModel<string>("scriptSource",{ 

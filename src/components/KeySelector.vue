@@ -10,7 +10,7 @@ import KeyButtonGroup from './KeyButtonGroup.vue';
 const { t } = useI18n();
 const message = useMessage();
 
-const binding = defineModel("binding", {default : 0});
+const binding = defineModel<number>("binding", {default : 0});
 const uid = Math.random().toString(36).substring(2, 8);
 const allSections = computed(() => [
   { id: `key_selector_modifiers_${uid}`, title: t('key_selector_modifiers'), type: 'normal' },
@@ -46,6 +46,9 @@ const allSections = computed(() => [
 ]);
 
 function handleKeyModifierClick(key: number | string | Keycode) {
+    if ((((binding.value) & 0xFF) > Keycode.ExSel)) {
+      return;
+    }
     var modifier = (binding.value >> 8) & 0xFF;
     if ((modifier & key as number) > 0) {
         modifier &= ~(key as number);
@@ -246,7 +249,7 @@ if (currentId !== activeSection.value) {
                             v-for="key in Object.keys(KeyModifier).slice(1, 9)" 
                             :key="key"
                             @click="handleKeyModifierClick(key)"
-                            :type="(((binding >> 8) & 0xFF & Number(key)) > 0) ? 'primary' : ''"
+                            :type="(((binding >> 8) & 0xFF & Number(key)) > 0) && (((binding) & 0xFF) <= Keycode.ExSel) ? 'primary' : ''"
                           >
                             {{ keyModifierToKeyName[Number(key) as KeyModifier] }}
                           </n-button>

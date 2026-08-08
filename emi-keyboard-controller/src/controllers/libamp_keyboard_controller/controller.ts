@@ -155,6 +155,7 @@ export class LibampKeyboardController extends KeyboardController {
         script_level: ScriptLevel.Disable,
         advanced_key_flag: true,
         rgb_flag: false,
+        polling_rate: 1000,
     };
     script_source : string = "";
     script_bytecode : Uint8Array = new Uint8Array();
@@ -450,9 +451,13 @@ export class LibampKeyboardController extends KeyboardController {
             } while (this.refreshAgain);
         } catch (e) {
             console.error("Error loading config:", e);
+            this.dispatchEvent(new CustomEvent('updateDataError', {
+                detail: { error: e },
+            }));
         } finally {
             this.isReloading = false;
             this.profileSwitchReloadPending = false;
+            this.dispatchEvent(new Event('updateDataEnd'));
         }
     }
 

@@ -98,7 +98,7 @@ const handleKeyDown = (event: KeyboardEvent) => {
 const handleKeyUp = (event: KeyboardEvent) => {};
 
 const handleMouseDown = (event: MouseEvent) => {
-  if ((event.target as HTMLElement).closest('button')) return; 
+  if ((event.target as HTMLElement).closest('.clear-button')) return;
   event.preventDefault(); 
   const code = mouseButtonMap[event.button];
   if (code !== undefined) {
@@ -157,7 +157,7 @@ onBeforeUnmount(() => { handleMouseLeave(); });
     <n-flex vertical :size="12">
         
       <n-flex :size="8" align="center" style="min-height: 34px;">
-        <n-button @click="clear" size="small" type="error" secondary>
+        <n-button class="clear-button" @click="clear" size="small" type="error" secondary>
           {{ t("clear") }}
         </n-button>
         <n-divider vertical style="margin: 0 4px;" />
@@ -168,9 +168,9 @@ onBeforeUnmount(() => { handleMouseLeave(); });
         />
       </n-flex>
       
-      <n-card style="height: 80px; display: flex; align-items: center; justify-content: center;">
+      <n-button tertiary :focusable="false" style="height: 80px; display: flex; align-items: center; justify-content: center;">
         <span style="font-size: 14px;">{{ t('key_tracker_desc') }}</span>
-      </n-card>
+      </n-button>
       
     </n-flex>
   </div>
