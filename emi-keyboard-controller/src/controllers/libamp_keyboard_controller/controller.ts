@@ -23,52 +23,19 @@ import {
     ScriptLevel,
 } from "./../../interface";
 
-enum PacketCode {
-    Event = 0x00,
-    Set = 0x01,
-    Get = 0x02,
-    Log = 0x03,
-    LargeSet = 0x04,
-    LargeGet = 0x05,
-    User = 0xFF,
-}
-
-enum PacketData {
-    Version = 0x00,
-    AdvancedKey = 0x01,
-    Keymap = 0x02,
-    RgbBaseConfig = 0x03,
-    RgbConfig = 0x04,
-    DynamicKey = 0x05,
-    ProfileIndex = 0x06,
-    Config = 0x07,
-    Debug = 0x08,
-    Report = 0x09,
-    Macro = 0x0A,
-    Feature = 0x0B,
-    ScriptSource = 0x0C,
-    ScriptBytecode = 0x0D,
-}
-
-enum LargeDataCmd {
-    Start = 0x00,
-    Payload = 0x01,
-    End = 0x02,
-    Abort = 0x03,
-}
-
 enum AmpChannel {
     Control = 0,
-    Debug = 1,
-    Console = 2,
-    Large = 3,
-    NexusCtrl = 4,
+    Config = 1,
+    Object = 2,
+    Debug = 3,
+    Console = 4,
+    Telemetry = 5,
     User = 15,
 }
 
 enum AmpFrameFlag {
-    ReqAck = 0x01,
-    Resp = 0x02,
+    Response = 0x01,
+    Event = 0x02,
 }
 
 enum AmpStatus {
@@ -78,29 +45,106 @@ enum AmpStatus {
     Busy = 3,
     IoError = 4,
     InvalidState = 5,
+    Conflict = 6,
+    StaleRevision = 7,
+    NotFound = 8,
+    IntegrityError = 9,
+    Aborted = 10,
+    NoSpace = 11,
+}
+
+enum ControlOpcode {
+    Hello = 0x0001,
+    KeyEvent = 0x0002,
+}
+
+enum ConfigOpcode {
+    ActivateProfile = 0x0001,
+    ActiveProfileChanged = 0x8001,
+    ProfileChanged = 0x8002,
+}
+
+enum ObjectOpcode {
+    OpenRead = 0x0001,
+    Read = 0x0002,
+    CloseRead = 0x0003,
+    OpenWrite = 0x0004,
+    Write = 0x0005,
+    Commit = 0x0006,
+    Abort = 0x0007,
+}
+
+enum DebugOpcode {
+    Subscribe = 0x0001,
+    Unsubscribe = 0x0002,
+    Sample = 0x0003,
+    Data = 0x8001,
+}
+
+enum ConsoleOpcode {
+    Subscribe = 0x0001,
+    Unsubscribe = 0x0002,
+    Data = 0x8001,
+}
+
+enum ObjectType {
+    ConfigProfile = 1,
+    ScriptSource = 2,
+    ScriptBytecode = 3,
+}
+
+enum ConfigSection {
+    General = 1,
+    AdvancedKeys = 2,
+    Keymap = 3,
+    Rgb = 4,
+    DynamicKeys = 5,
+    Macros = 6,
 }
 
 const AMP_FRAME_PROTO = 0x41;
+const AMP_WIRE_VERSION = 4;
 const AMP_FRAME_REPORT_SIZE = 64;
-const AMP_FRAME_HEADER_SIZE = 6;
-const AMP_FRAME_BODY_SIZE = AMP_FRAME_REPORT_SIZE - AMP_FRAME_HEADER_SIZE;
-
-const ADVANCED_KEY_ITEM_SIZE = 24;
-const ADVANCED_KEYS_PER_PACKET = 2;
-const KEYMAP_KEYS_PER_PACKET = 27;
-const RGB_ITEM_SIZE = 8;
-const RGB_KEYS_PER_PACKET = 7;
+const AMP_FRAME_HEADER_SIZE = 12;
+const AMP_FRAME_PAYLOAD_SIZE = AMP_FRAME_REPORT_SIZE - AMP_FRAME_HEADER_SIZE;
+const AMP_CONFIG_MAGIC = 0x43504d41;
+const AMP_CONFIG_SCHEMA_VERSION = 1;
+const AMP_CONFIG_RECORD_VERSION = 1;
+const AMP_CAP_SCRIPT_SOURCE = 1 << 1;
+const AMP_CAP_SCRIPT_BYTECODE = 1 << 2;
+const AMP_CAP_OBJECT_CRC32 = 1 << 5;
+const ADVANCED_KEY_CONFIG_SIZE = 22;
+const DYNAMIC_KEY_SIZE = 56;
+const RGB_BASE_SIZE = 13;
+const RGB_CONFIG_SIZE = 6;
+const MACRO_ACTION_SIZE = 10;
 const DEBUG_ITEM_SIZE = 10;
-const DEBUG_KEYS_PER_PACKET = 5;
-const MACRO_ACTION_SIZE = 12;
-const MACRO_ACTIONS_PER_PACKET = 4;
-const LARGE_DATA_CHUNK_SIZE = 52;
-const CONSOLE_DATA_SIZE = 57;
-const DYNAMIC_KEY_DATA_OFFSET = 2;
 const REQUEST_TIMEOUT_MS = 2000;
+const REQUEST_RETRY_COUNT = 2;
 const READ_TASK_RETRY_COUNT = 2;
 const SAVE_TASK_RETRY_COUNT = 2;
 const CONFIGURATION_CHANGE_SETTLE_TIMEOUT_MS = 1000;
+
+interface AmpFrame {
+    channel: number;
+    flags: number;
+    status: number;
+    sessionId: number;
+    requestId: number;
+    opcode: number;
+    payload: Uint8Array;
+}
+
+interface PendingRequest {
+    resolve: (frame: AmpFrame) => void;
+    reject: (reason: unknown) => void;
+    channel: number;
+    requestId: number;
+    opcode: number;
+    sessionId: number;
+    generation: number;
+    timer: number;
+}
 
 type ConfigurationTaskKind = "read" | "save";
 
@@ -111,6 +155,13 @@ interface ConfigurationTask {
     restartRequested: boolean;
 }
 
+interface ObjectMetadata {
+    transactionId: number;
+    revision: number;
+    totalSize: number;
+    crc32: number;
+}
+
 class ConfigurationTaskRestartError extends Error {
     constructor(kind: ConfigurationTaskKind) {
         super(`${kind} configuration task was invalidated`);
@@ -118,25 +169,15 @@ class ConfigurationTaskRestartError extends Error {
     }
 }
 
-interface AmpFrame {
-    channel: number;
-    flags: number;
-    seq: number;
-    code: number;
-    type: number;
-    status: number;
-    body: Uint8Array;
-}
-
-interface PendingRequest {
-    resolve: (frame: AmpFrame) => void;
-    reject: (reason: unknown) => void;
-    seq: number;
-    channel: number;
-    code: number;
-    type: number;
-    generation: number;
-    timer: number;
+class AmpDeviceError extends Error {
+    constructor(
+        public readonly status: AmpStatus,
+        channel: number,
+        opcode: number,
+    ) {
+        super(`Device returned AMP status ${status} for channel ${channel}, opcode ${opcode}`);
+        this.name = "AmpDeviceError";
+    }
 }
 
 export class RequestQueue {
@@ -149,11 +190,7 @@ export class RequestQueue {
 
     public add<T>(task: () => Promise<T>): Promise<T> {
         return new Promise<T>((resolve, reject) => {
-            this.queue.push({
-                task,
-                resolve: resolve as (value: unknown) => void,
-                reject,
-            });
+            this.queue.push({ task, resolve: resolve as (value: unknown) => void, reject });
             void this.process();
         });
     }
@@ -179,6 +216,27 @@ export class RequestQueue {
     }
 }
 
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+    const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+        result.set(part, offset);
+        offset += part.length;
+    }
+    return result;
+}
+
+function crc32(data: Uint8Array): number {
+    let crc = 0xffffffff;
+    for (const value of data) {
+        crc ^= value;
+        for (let bit = 0; bit < 8; bit++) {
+            crc = (crc >>> 1) ^ ((crc & 1) !== 0 ? 0xedb88320 : 0);
+        }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
 export class LibampKeyboardController extends KeyboardController {
     device: HIDDevice | undefined;
     profile_number = 4;
@@ -189,15 +247,21 @@ export class LibampKeyboardController extends KeyboardController {
         script_level: ScriptLevel.Disable,
         advanced_key_flag: true,
         rgb_flag: false,
-        polling_rate: 1000
+        polling_rate: 1000,
     };
     script_source = "";
     script_bytecode: Uint8Array<ArrayBufferLike> = new Uint8Array();
 
+    private sessionId = 0;
+    private nextRequestId = 1;
+    private negotiatedRxPayload = AMP_FRAME_PAYLOAD_SIZE;
+    private negotiatedTxPayload = AMP_FRAME_PAYLOAD_SIZE;
+    private capabilities = 0;
     private pendingRequest: PendingRequest | null = null;
     private readonly requestQueue = new RequestQueue();
+    private readonly profileRevisions = new Map<number, number>();
+    private readonly objectRevisions = new Map<string, number>();
     private readonly consoleDecoder = new TextDecoder();
-    private nextSeq = 1;
     private connectionGeneration = 0;
     private closePromise: Promise<void> | null = null;
     private reloadTimer: number | null = null;
@@ -206,8 +270,11 @@ export class LibampKeyboardController extends KeyboardController {
     private nextConfigurationTaskId = 1;
     private configurationChangeRevision = 0;
     private profileSwitchReloadPending = false;
+    private reloadAfterSave = false;
     private isDebugRequestRunning = false;
     private lastDebugTimeoutWarningAt = 0;
+    private consoleSubscribed = false;
+    private debugSubscribed = false;
     private readonly reloadDebounceMs = 100;
     private readonly debugRequestTimeoutMs = 500;
 
@@ -218,45 +285,26 @@ export class LibampKeyboardController extends KeyboardController {
             event.data.byteLength,
         );
         const frame = this.decodeFrame(report);
-        if (!frame) return;
+        if (!frame || frame.sessionId !== this.sessionId) return;
 
-        if ((frame.flags & AmpFrameFlag.Resp) !== 0 && frame.seq !== 0) {
+        if ((frame.flags & AmpFrameFlag.Response) !== 0 && frame.requestId !== 0) {
             const pending = this.pendingRequest;
             if (pending &&
                 pending.generation === this.connectionGeneration &&
-                pending.seq === frame.seq &&
+                pending.sessionId === frame.sessionId &&
+                pending.requestId === frame.requestId &&
                 pending.channel === frame.channel &&
-                pending.code === frame.code &&
-                pending.type === frame.type) {
+                pending.opcode === frame.opcode) {
                 window.clearTimeout(pending.timer);
                 this.pendingRequest = null;
-                if (frame.status !== AmpStatus.Ok) {
-                    pending.reject(new Error(
-                        `Device returned status ${frame.status} for seq ${frame.seq}, ` +
-                        `code ${frame.code}, type ${frame.type}`,
-                    ));
-                } else {
-                    pending.resolve(frame);
-                }
+                if (frame.status === AmpStatus.Ok) pending.resolve(frame);
+                else pending.reject(new AmpDeviceError(frame.status, frame.channel, frame.opcode));
                 return;
             }
         }
 
-        if (frame.channel === AmpChannel.Console && frame.code === PacketCode.Log) {
-            const length = Math.min(frame.body[0], CONSOLE_DATA_SIZE);
-            const data = frame.body.slice(1, 1 + length);
-            this.dispatchEvent(new CustomEvent("consoleData", {
-                detail: { text: this.consoleDecoder.decode(data, { stream: true }), data },
-            }));
-            return;
-        }
-
-        if (this.isVersionNotificationFrame(frame)) {
-            this.handleVersionNotification(frame.body);
-            return;
-        }
-
-        this.packet_process(frame.code, frame.type, frame.body);
+        if ((frame.flags & AmpFrameFlag.Event) === 0 || frame.requestId !== 0) return;
+        this.processEvent(frame);
     };
 
     constructor() {
@@ -264,55 +312,112 @@ export class LibampKeyboardController extends KeyboardController {
         this.device = undefined;
     }
 
-    private channelForPacket(code: number, type: number): AmpChannel {
-        if (code === PacketCode.LargeSet || code === PacketCode.LargeGet) return AmpChannel.Large;
-        if ((code === PacketCode.Get || code === PacketCode.Set) && type === PacketData.Debug) return AmpChannel.Debug;
-        if (code === PacketCode.Log) return AmpChannel.Console;
-        if (code === PacketCode.User) return AmpChannel.User;
-        return AmpChannel.Control;
+    private processEvent(frame: AmpFrame): void {
+        const view = new DataView(
+            frame.payload.buffer,
+            frame.payload.byteOffset,
+            frame.payload.byteLength,
+        );
+        if (frame.channel === AmpChannel.Console && frame.opcode === ConsoleOpcode.Data) {
+            if (frame.payload.length < 4) return;
+            const data = frame.payload.slice(4);
+            this.dispatchEvent(new CustomEvent("consoleData", {
+                detail: { text: this.consoleDecoder.decode(data, { stream: true }), data },
+            }));
+            return;
+        }
+        if (frame.channel === AmpChannel.Debug && frame.opcode === DebugOpcode.Data) {
+            this.applyDebugData(frame.payload);
+            return;
+        }
+        if (frame.channel !== AmpChannel.Config) return;
+
+        if (frame.opcode === ConfigOpcode.ActiveProfileChanged && frame.payload.length >= 7) {
+            this.profile_index = view.getUint16(0, true);
+            this.configurationChangeRevision++;
+            this.scheduleReload();
+            return;
+        }
+        if (frame.opcode === ConfigOpcode.ProfileChanged && frame.payload.length >= 6) {
+            const profileId = view.getUint16(0, true);
+            const revision = view.getUint32(2, true);
+            const previous = this.profileRevisions.get(profileId);
+            this.profileRevisions.set(profileId, revision);
+            if (profileId === this.profile_index && previous !== revision) {
+                this.configurationChangeRevision++;
+                this.scheduleReload();
+            }
+        }
     }
 
     private makeReport(
-        code: number,
-        type: number,
-        body: Uint8Array,
+        channel: number,
+        opcode: number,
+        payload: Uint8Array,
         flags: number,
-        seq: number,
-        channel = this.channelForPacket(code, type),
+        requestId: number,
         status = AmpStatus.Ok,
+        sessionId = this.sessionId,
     ): Uint8Array {
+        if (payload.length > AMP_FRAME_PAYLOAD_SIZE) {
+            throw new Error(`AMP payload ${payload.length} exceeds Raw HID limit`);
+        }
+        if (!(channel === AmpChannel.Control && opcode === ControlOpcode.Hello) &&
+            payload.length > this.negotiatedTxPayload) {
+            throw new Error(`AMP payload ${payload.length} exceeds negotiated transmit limit`);
+        }
         const report = new Uint8Array(AMP_FRAME_REPORT_SIZE);
+        const view = new DataView(report.buffer);
         report[0] = AMP_FRAME_PROTO;
-        report[1] = ((channel & 0x0F) << 4) | (flags & 0x0F);
-        report[2] = seq;
-        report[3] = code;
-        report[4] = type;
-        report[5] = status;
-        report.set(body.subarray(0, AMP_FRAME_BODY_SIZE), AMP_FRAME_HEADER_SIZE);
+        report[1] = AMP_WIRE_VERSION;
+        report[2] = ((channel & 0x0f) << 4) | (flags & 0x0f);
+        report[3] = status;
+        view.setUint16(4, sessionId, true);
+        view.setUint16(6, requestId, true);
+        view.setUint16(8, opcode, true);
+        view.setUint16(10, payload.length, true);
+        report.set(payload, AMP_FRAME_HEADER_SIZE);
         return report;
     }
 
     private decodeFrame(data: Uint8Array): AmpFrame | null {
-        if (data.byteLength < AMP_FRAME_REPORT_SIZE || data[0] !== AMP_FRAME_PROTO) {
-            console.warn("[AmpFrame] Dropped non-V3 report", data);
+        if (data.byteLength < AMP_FRAME_HEADER_SIZE ||
+            data[0] !== AMP_FRAME_PROTO || data[1] !== AMP_WIRE_VERSION) {
+            return null;
+        }
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const payloadLength = view.getUint16(10, true);
+        if (payloadLength > AMP_FRAME_PAYLOAD_SIZE ||
+            AMP_FRAME_HEADER_SIZE + payloadLength > data.byteLength) {
             return null;
         }
         return {
-            channel: data[1] >> 4,
-            flags: data[1] & 0x0F,
-            seq: data[2],
-            code: data[3],
-            type: data[4],
-            status: data[5],
-            body: data.slice(AMP_FRAME_HEADER_SIZE, AMP_FRAME_REPORT_SIZE),
+            channel: data[2] >> 4,
+            flags: data[2] & 0x0f,
+            status: data[3],
+            sessionId: view.getUint16(4, true),
+            requestId: view.getUint16(6, true),
+            opcode: view.getUint16(8, true),
+            payload: data.slice(AMP_FRAME_HEADER_SIZE,
+                                AMP_FRAME_HEADER_SIZE + payloadLength),
         };
     }
 
-    private allocateSeq(): number {
-        const seq = this.nextSeq;
-        this.nextSeq = (this.nextSeq + 1) & 0xFF;
-        if (this.nextSeq === 0) this.nextSeq = 1;
-        return seq;
+    private allocateRequestId(): number {
+        const result = this.nextRequestId;
+        this.nextRequestId = (this.nextRequestId + 1) & 0xffff;
+        if (this.nextRequestId === 0) this.nextRequestId = 1;
+        return result;
+    }
+
+    private allocateSessionId(): number {
+        const values = new Uint16Array(1);
+        if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+            crypto.getRandomValues(values);
+        } else {
+            values[0] = Math.floor(Math.random() * 0xffff);
+        }
+        return values[0] === 0 ? 1 : values[0];
     }
 
     private async sendReport(report: Uint8Array): Promise<void> {
@@ -320,37 +425,36 @@ export class LibampKeyboardController extends KeyboardController {
         await this.device.sendReport(0, report as BufferSource);
     }
 
-    private async sendAndWait(
-        code: number,
-        type: number,
-        body: Uint8Array,
-        timeout = REQUEST_TIMEOUT_MS,
+    private waitForResponse(
+        report: Uint8Array,
+        channel: number,
+        opcode: number,
+        requestId: number,
+        timeout: number,
     ): Promise<Uint8Array> {
-        const seq = this.allocateSeq();
         const generation = this.connectionGeneration;
-        const channel = this.channelForPacket(code, type);
-        const report = this.makeReport(code, type, body, AmpFrameFlag.ReqAck, seq, channel);
+        const sessionId = this.sessionId;
         return new Promise<Uint8Array>((resolve, reject) => {
             const timer = window.setTimeout(() => {
-                if (this.pendingRequest?.seq === seq &&
+                if (this.pendingRequest?.requestId === requestId &&
                     this.pendingRequest.generation === generation) {
                     this.pendingRequest = null;
-                    reject(new Error(`Timeout waiting for seq ${seq}, code ${code}, type ${type}`));
+                    reject(new Error(`Timeout waiting for request ${requestId}`));
                 }
             }, timeout);
             this.pendingRequest = {
-                resolve: frame => resolve(frame.body),
+                resolve: frame => resolve(frame.payload),
                 reject,
-                seq,
                 channel,
-                code,
-                type,
+                requestId,
+                opcode,
+                sessionId,
                 generation,
                 timer,
             };
             void this.sendReport(report).catch(error => {
                 window.clearTimeout(timer);
-                if (this.pendingRequest?.seq === seq &&
+                if (this.pendingRequest?.requestId === requestId &&
                     this.pendingRequest.generation === generation) {
                     this.pendingRequest = null;
                 }
@@ -359,44 +463,54 @@ export class LibampKeyboardController extends KeyboardController {
         });
     }
 
+    private async sendAndWait(
+        channel: number,
+        opcode: number,
+        payload: Uint8Array,
+        timeout = REQUEST_TIMEOUT_MS,
+    ): Promise<Uint8Array> {
+        const requestId = this.allocateRequestId();
+        const report = this.makeReport(channel, opcode, payload, 0, requestId);
+        const generation = this.connectionGeneration;
+        let lastError: unknown;
+        for (let attempt = 0; attempt <= REQUEST_RETRY_COUNT; attempt++) {
+            try {
+                return await this.waitForResponse(report, channel, opcode,
+                                                  requestId, timeout);
+            } catch (error) {
+                lastError = error;
+                if (error instanceof AmpDeviceError ||
+                    this.connectionGeneration !== generation) {
+                    throw error;
+                }
+            }
+        }
+        throw lastError;
+    }
+
     private async enqueueCommand(
-        code: number,
-        type: number,
-        body: Uint8Array = new Uint8Array(AMP_FRAME_BODY_SIZE),
+        channel: number,
+        opcode: number,
+        payload = new Uint8Array(),
         timeout = REQUEST_TIMEOUT_MS,
         ignoreTaskRestart = false,
     ): Promise<Uint8Array> {
         const task = ignoreTaskRestart ? null : this.activeConfigurationTask;
         if (task?.restartRequested) throw new ConfigurationTaskRestartError(task.kind);
-        const bodyCopy = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        bodyCopy.set(body.subarray(0, AMP_FRAME_BODY_SIZE));
-        const response = await this.requestQueue.add(() => this.sendAndWait(code, type, bodyCopy, timeout));
+        const copy = new Uint8Array(payload);
+        const response = await this.requestQueue.add(
+            () => this.sendAndWait(channel, opcode, copy, timeout),
+        );
         if (task?.restartRequested) throw new ConfigurationTaskRestartError(task.kind);
         return response;
-    }
-
-    private isVersionNotificationFrame(frame: AmpFrame): boolean {
-        return frame.seq === 0 &&
-            (frame.flags & AmpFrameFlag.Resp) === 0 &&
-            frame.channel === AmpChannel.Control &&
-            frame.code === PacketCode.Get &&
-            frame.type === PacketData.Version;
-    }
-
-    private isSupportedFirmwareVersion(): boolean {
-        return this.firmware_version.major === 0 && this.firmware_version.minor === 1;
-    }
-
-    private handleVersionNotification(body: Uint8Array): void {
-        if (this.packet_process_version(body) && this.isSupportedFirmwareVersion()) {
-            this.configurationChangeRevision++;
-            this.scheduleReload();
-        }
     }
 
     private scheduleReload(): void {
         if (this.activeConfigurationTask) {
             this.activeConfigurationTask.restartRequested = true;
+            if (this.activeConfigurationTask.kind === "save") {
+                this.reloadAfterSave = true;
+            }
             return;
         }
         if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
@@ -412,8 +526,7 @@ export class LibampKeyboardController extends KeyboardController {
         const deadline = Date.now() + CONFIGURATION_CHANGE_SETTLE_TIMEOUT_MS;
         while (task.generation === this.connectionGeneration) {
             await new Promise<void>(resolve => window.setTimeout(resolve, this.reloadDebounceMs));
-            if (revision === this.configurationChangeRevision) return;
-            if (Date.now() >= deadline) return;
+            if (revision === this.configurationChangeRevision || Date.now() >= deadline) return;
             revision = this.configurationChangeRevision;
         }
         throw new Error("Device disconnected abruptly");
@@ -425,10 +538,7 @@ export class LibampKeyboardController extends KeyboardController {
         operation: () => Promise<T>,
     ): Promise<T> {
         if (this.activeConfigurationTask) {
-            throw new Error(
-                `Cannot start ${kind} configuration task while ` +
-                `${this.activeConfigurationTask.kind} configuration task is running`,
-            );
+            throw new Error(`Cannot start ${kind} while ${this.activeConfigurationTask.kind} is running`);
         }
         const task: ConfigurationTask = {
             id: this.nextConfigurationTaskId++,
@@ -447,25 +557,15 @@ export class LibampKeyboardController extends KeyboardController {
                     return result;
                 } catch (error) {
                     if (task.generation !== this.connectionGeneration) throw error;
-                    const restartRequested = task.restartRequested ||
+                    const restart = task.restartRequested ||
                         error instanceof ConfigurationTaskRestartError;
-                    if (retries >= retryCount) {
-                        if (restartRequested) {
-                            throw new Error(
-                                `${kind} configuration task exceeded ${retryCount} retries`,
-                            );
-                        }
-                        throw error;
-                    }
+                    if (retries >= retryCount) throw error;
                     retries++;
-                    if (restartRequested) await this.waitForConfigurationChangeToSettle(task);
+                    if (restart) await this.waitForConfigurationChangeToSettle(task);
                 }
             }
             throw new Error("Device disconnected abruptly");
         } finally {
-            // Vue may proxy the controller and nested task object, so object identity is
-            // not stable here. A scalar ID also prevents an old disconnected task from
-            // clearing a newer task created by the next connection.
             if (this.activeConfigurationTask?.id === task.id) this.activeConfigurationTask = null;
         }
     }
@@ -476,23 +576,19 @@ export class LibampKeyboardController extends KeyboardController {
             this.activeConfigurationTask.restartRequested = true;
             return;
         }
-        if (this.reloadTimer !== null) {
-            window.clearTimeout(this.reloadTimer);
-            this.reloadTimer = null;
-        }
+        if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
+        this.reloadTimer = null;
         this.isReloading = true;
         this.dispatchEvent(new Event("updateDataStart"));
         try {
-            await this.runConfigurationTask(
-                "read",
-                READ_TASK_RETRY_COUNT,
-                () => this.read_data(false),
-            );
+            await this.runConfigurationTask("read", READ_TASK_RETRY_COUNT,
+                                            () => this.read_data(false));
             if (generation === this.connectionGeneration) this.dispatchEvent(new Event("updateData"));
         } catch (error) {
-            if (generation !== this.connectionGeneration) return;
-            console.error("Error loading config:", error);
-            this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+            if (generation === this.connectionGeneration) {
+                console.error("Error loading config:", error);
+                this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+            }
         } finally {
             if (generation === this.connectionGeneration) {
                 this.isReloading = false;
@@ -502,28 +598,19 @@ export class LibampKeyboardController extends KeyboardController {
         }
     }
 
-    private shouldSkipDebugRequest(): boolean {
-        return this.activeConfigurationTask !== null ||
-            this.isReloading ||
-            this.reloadTimer !== null ||
-            this.profileSwitchReloadPending;
-    }
-
     write(report: Uint8Array): number {
         if (report.byteLength !== AMP_FRAME_REPORT_SIZE || report[0] !== AMP_FRAME_PROTO) {
-            throw new Error("write() requires one encoded 64-byte Amp v3 report");
+            throw new Error("write() requires one encoded 64-byte AMP v4 Raw HID report");
         }
-        void this.sendReport(new Uint8Array(report)).catch(error => console.error("Failed to write report", error));
+        void this.sendReport(new Uint8Array(report));
         return report.byteLength;
     }
 
-    read(_buf: Uint8Array): number {
-        throw new Error("Method not implemented.");
-    }
-
-    read_timeout(_buf: Uint8Array, _timeout: number): number {
-        throw new Error("Method not implemented.");
-    }
+    read(_buf: Uint8Array): number { throw new Error("Method not implemented."); }
+    read_timeout(_buf: Uint8Array, _timeout: number): number { throw new Error("Method not implemented."); }
+    prase_buffer(buf: Uint8Array): void { this.decodeFrame(buf); }
+    get_connection_state(): boolean { return this.device !== undefined; }
+    fetch(): void { void this.request(); }
 
     async connect(device: HIDDevice): Promise<boolean> {
         if (this.closePromise) await this.closePromise;
@@ -531,6 +618,13 @@ export class LibampKeyboardController extends KeyboardController {
         const result = device.opened || (await device.open()) === undefined;
         if (result) {
             this.connectionGeneration++;
+            this.sessionId = this.allocateSessionId();
+            this.nextRequestId = 1;
+            this.profileRevisions.clear();
+            this.objectRevisions.clear();
+            this.consoleSubscribed = false;
+            this.debugSubscribed = false;
+            this.reloadAfterSave = false;
             device.addEventListener("inputreport", this.handleInputReport);
             navigator.hid.addEventListener("disconnect", this.handleDeviceDisconnect);
             void this.request();
@@ -561,239 +655,202 @@ export class LibampKeyboardController extends KeyboardController {
         if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
         this.reloadTimer = null;
         this.isReloading = false;
-        if (this.activeConfigurationTask) {
-            this.activeConfigurationTask.restartRequested = true;
-            this.activeConfigurationTask = null;
-        }
+        this.activeConfigurationTask = null;
         this.profileSwitchReloadPending = false;
+        this.reloadAfterSave = false;
         this.requestQueue.clear(new Error("Device disconnected abruptly"));
+        this.sessionId = 0;
         if (device?.opened) {
-            const closePromise = device.close().catch(error => {
-                console.warn("Failed to close HID device", error);
-            });
-            this.closePromise = closePromise;
-            await closePromise;
-            if (this.closePromise === closePromise) this.closePromise = null;
+            const promise = device.close().catch(error => console.warn("Failed to close HID device", error));
+            this.closePromise = promise;
+            await promise;
+            if (this.closePromise === promise) this.closePromise = null;
         }
     }
 
-    private async _set_large_data(dataType: number, data: Uint8Array): Promise<void> {
-        let started = false;
-        try {
-            const start = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            start[0] = LargeDataCmd.Start;
-            new DataView(start.buffer).setUint32(1, data.length, true);
-            await this.enqueueCommand(PacketCode.LargeSet, dataType, start, 2000);
-            started = true;
-
-            for (let offset = 0; offset < data.length; offset += LARGE_DATA_CHUNK_SIZE) {
-                const chunk = data.subarray(offset, offset + LARGE_DATA_CHUNK_SIZE);
-                const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-                const view = new DataView(body.buffer);
-                body[0] = LargeDataCmd.Payload;
-                view.setUint32(1, offset, true);
-                body[5] = chunk.length;
-                body.set(chunk, 6);
-                await this.enqueueCommand(PacketCode.LargeSet, dataType, body, 500);
-            }
-
-            const end = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            end[0] = LargeDataCmd.End;
-            await this.enqueueCommand(PacketCode.LargeSet, dataType, end, 1000);
-            started = false;
-        } catch (error) {
-            if (started) {
-                const abort = new Uint8Array(AMP_FRAME_BODY_SIZE);
-                abort[0] = LargeDataCmd.Abort;
-                try {
-                    await this.enqueueCommand(PacketCode.LargeSet, dataType, abort, 500, true);
-                } catch {
-                    // Preserve the original transfer error.
-                }
-            }
-            throw error;
-        }
+    private objectKey(type: ObjectType, id: number): string {
+        return `${type}:${id}`;
     }
 
-    private async _get_large_data(dataType: number): Promise<Uint8Array> {
-        let started = false;
+    private async openObjectRead(type: ObjectType, id: number): Promise<ObjectMetadata> {
+        const request = new Uint8Array(4);
+        const view = new DataView(request.buffer);
+        view.setUint16(0, type, true);
+        view.setUint16(2, id, true);
+        const response = await this.enqueueCommand(AmpChannel.Object, ObjectOpcode.OpenRead, request);
+        if (response.length !== 14) throw new Error("Invalid OBJECT_OPEN_READ response");
+        const resultView = new DataView(response.buffer, response.byteOffset, response.byteLength);
+        return {
+            transactionId: resultView.getUint16(0, true),
+            revision: resultView.getUint32(2, true),
+            totalSize: resultView.getUint32(6, true),
+            crc32: resultView.getUint32(10, true),
+        };
+    }
+
+    private async endObjectTransaction(opcode: ObjectOpcode, transactionId: number,
+                                       ignoreTaskRestart = false): Promise<void> {
+        const request = new Uint8Array(2);
+        new DataView(request.buffer).setUint16(0, transactionId, true);
+        await this.enqueueCommand(AmpChannel.Object, opcode, request, 1000,
+                                  ignoreTaskRestart);
+    }
+
+    private async getObject(type: ObjectType, id: number): Promise<Uint8Array> {
+        const metadata = await this.openObjectRead(type, id);
+        let open = true;
         try {
-            const start = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            start[0] = LargeDataCmd.Start;
-            const startResponse = await this.enqueueCommand(PacketCode.LargeGet, dataType, start, 1000);
-            started = true;
-            const totalSize = new DataView(startResponse.buffer).getUint32(1, true);
-            const result = new Uint8Array(totalSize);
-
-            for (let offset = 0; offset < totalSize;) {
-                const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-                const view = new DataView(body.buffer);
-                body[0] = LargeDataCmd.Payload;
-                view.setUint32(1, offset, true);
-                body[5] = Math.min(LARGE_DATA_CHUNK_SIZE, totalSize - offset);
-                const response = await this.enqueueCommand(PacketCode.LargeGet, dataType, body, 500);
-                const responseView = new DataView(response.buffer);
-                const actualOffset = responseView.getUint32(1, true);
-                const actualLength = response[5];
-                if (actualOffset !== offset || actualLength === 0) {
-                    throw new Error(`Large data transfer stopped at offset ${offset}`);
+            const result = new Uint8Array(metadata.totalSize);
+            for (let offset = 0; offset < result.length;) {
+                const request = new Uint8Array(8);
+                const view = new DataView(request.buffer);
+                view.setUint16(0, metadata.transactionId, true);
+                view.setUint32(2, offset, true);
+                const chunkSize = this.negotiatedRxPayload - 4;
+                if (chunkSize <= 0) throw new Error("Negotiated receive payload is too small");
+                view.setUint16(6, Math.min(chunkSize, result.length - offset), true);
+                const response = await this.enqueueCommand(AmpChannel.Object, ObjectOpcode.Read,
+                                                           request, 1000);
+                if (response.length < 4) throw new Error("Invalid OBJECT_READ response");
+                const responseView = new DataView(response.buffer, response.byteOffset,
+                                                  response.byteLength);
+                const actualOffset = responseView.getUint32(0, true);
+                const chunk = response.slice(4);
+                if (actualOffset !== offset || chunk.length === 0) {
+                    throw new Error(`Object transfer stopped at offset ${offset}`);
                 }
-                result.set(response.subarray(6, 6 + actualLength), offset);
-                offset += actualLength;
+                result.set(chunk, offset);
+                offset += chunk.length;
             }
-
-            const end = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            end[0] = LargeDataCmd.End;
-            await this.enqueueCommand(PacketCode.LargeGet, dataType, end, 500);
-            started = false;
+            if ((this.capabilities & AMP_CAP_OBJECT_CRC32) !== 0 &&
+                crc32(result) !== metadata.crc32) {
+                throw new Error("Object CRC32 mismatch");
+            }
+            await this.endObjectTransaction(ObjectOpcode.CloseRead, metadata.transactionId);
+            open = false;
+            this.objectRevisions.set(this.objectKey(type, id), metadata.revision);
+            if (type === ObjectType.ConfigProfile) this.profileRevisions.set(id, metadata.revision);
             return result;
         } catch (error) {
-            if (started) {
-                const abort = new Uint8Array(AMP_FRAME_BODY_SIZE);
-                abort[0] = LargeDataCmd.Abort;
-                try {
-                    await this.enqueueCommand(PacketCode.LargeGet, dataType, abort, 500, true);
-                } catch {
-                    // Preserve the original transfer error.
-                }
+            if (open) {
+                try { await this.endObjectTransaction(ObjectOpcode.Abort, metadata.transactionId, true); }
+                catch { /* preserve original error */ }
             }
             throw error;
         }
     }
 
-    packet_process(code: number, type: number, body: Uint8Array): void {
-        if (code !== PacketCode.Get && code !== PacketCode.Set) return;
-        if (code === PacketCode.Set) return;
-        switch (type) {
-            case PacketData.AdvancedKey: this.packet_process_advanced_key(body); break;
-            case PacketData.Keymap: this.packet_process_keymap(body); break;
-            case PacketData.RgbBaseConfig: this.packet_process_rgb_base_config(body); break;
-            case PacketData.RgbConfig: this.packet_process_rgb_config(body); break;
-            case PacketData.DynamicKey: this.packet_process_dynamic_key(body); break;
-            case PacketData.ProfileIndex: this.packet_process_profile_index(body); break;
-            case PacketData.Config: this.packet_process_config(body); break;
-            case PacketData.Debug: this.packet_process_debug(body); break;
-            case PacketData.Macro: this.packet_process_macro(body); break;
-            case PacketData.Version: this.packet_process_version(body); break;
-            case PacketData.Feature: break; // Feature negotiation is intentionally deferred.
-        }
+    private async refreshObjectRevision(type: ObjectType, id: number): Promise<number> {
+        const metadata = await this.openObjectRead(type, id);
+        await this.endObjectTransaction(ObjectOpcode.CloseRead, metadata.transactionId, true);
+        this.objectRevisions.set(this.objectKey(type, id), metadata.revision);
+        if (type === ObjectType.ConfigProfile) this.profileRevisions.set(id, metadata.revision);
+        return metadata.revision;
     }
 
-    private encodeAdvancedKeyItem(body: Uint8Array, slot: number, index: number, key: IAdvancedKey): void {
-        const base = 1 + slot * ADVANCED_KEY_ITEM_SIZE;
-        const config = key.config;
-        const view = new DataView(body.buffer);
-        view.setUint16(base, index, true);
-        body[base + 2] = config.mode;
-        body[base + 3] = config.calibration_mode;
-        const values = [
-            config.activation_value, config.deactivation_value,
-            config.trigger_distance, config.release_distance,
-            config.trigger_speed, config.release_speed,
-            config.upper_deadzone, config.lower_deadzone,
-        ];
-        values.forEach((value, i) => view.setUint16(base + 4 + i * 2, value * 65535, true));
-        view.setUint16(base + 20, config.upper_bound, true);
-        view.setUint16(base + 22, config.lower_bound, true);
-    }
-
-    packet_process_advanced_key(body: Uint8Array): void {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        for (let slot = 0; slot < body[0]; slot++) {
-            const base = 1 + slot * ADVANCED_KEY_ITEM_SIZE;
-            const index = view.getUint16(base, true);
-            const key = this.advanced_keys[index];
-            if (!key) continue;
-            const config = key.config;
-            config.mode = body[base + 2];
-            config.calibration_mode = body[base + 3];
-            config.activation_value = view.getUint16(base + 4, true) / 65535;
-            config.deactivation_value = view.getUint16(base + 6, true) / 65535;
-            config.trigger_distance = view.getUint16(base + 8, true) / 65535;
-            config.release_distance = view.getUint16(base + 10, true) / 65535;
-            config.trigger_speed = view.getUint16(base + 12, true) / 65535;
-            config.release_speed = view.getUint16(base + 14, true) / 65535;
-            config.upper_deadzone = view.getUint16(base + 16, true) / 65535;
-            config.lower_deadzone = view.getUint16(base + 18, true) / 65535;
-            config.upper_bound = view.getUint16(base + 20, true);
-            config.lower_bound = view.getUint16(base + 22, true);
-        }
-    }
-
-    private encodeRgbBase(config: IRGBBaseConfig): Uint8Array {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        body[0] = config.mode;
-        body[1] = config.rgb.red;
-        body[2] = config.rgb.green;
-        body[3] = config.rgb.blue;
-        body[4] = config.secondary_rgb.red;
-        body[5] = config.secondary_rgb.green;
-        body[6] = config.secondary_rgb.blue;
-        view.setUint16(7, config.speed, true);
-        view.setUint16(9, config.direction % 65536, true);
-        body[11] = config.density % 256;
-        body[12] = config.brightness % 256;
-        return body;
-    }
-
-    packet_process_rgb_base_config(body: Uint8Array): void {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        this.rgb_base_config.mode = body[0];
-        this.rgb_base_config.rgb.red = body[1];
-        this.rgb_base_config.rgb.green = body[2];
-        this.rgb_base_config.rgb.blue = body[3];
-        this.rgb_base_config.secondary_rgb.red = body[4];
-        this.rgb_base_config.secondary_rgb.green = body[5];
-        this.rgb_base_config.secondary_rgb.blue = body[6];
-        this.rgb_base_config.speed = view.getUint16(7, true);
-        this.rgb_base_config.direction = view.getUint16(9, true);
-        this.rgb_base_config.density = body[11];
-        this.rgb_base_config.brightness = body[12];
-    }
-
-    private encodeRgbItems(start: number, count: number, includeConfig: boolean): Uint8Array {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        body[0] = count;
-        for (let slot = 0; slot < count; slot++) {
-            const index = start + slot;
-            const base = 1 + slot * RGB_ITEM_SIZE;
-            view.setUint16(base, index, true);
-            if (includeConfig) {
-                const config = this.rgb_configs[index];
-                body[base + 2] = config.mode;
-                body[base + 3] = config.rgb.red;
-                body[base + 4] = config.rgb.green;
-                body[base + 5] = config.rgb.blue;
-                view.setUint16(base + 6, config.speed, true);
+    private async setObject(type: ObjectType, id: number, data: Uint8Array,
+                            expectedRevision?: number): Promise<number> {
+        const revision = expectedRevision ??
+            this.objectRevisions.get(this.objectKey(type, id)) ?? 0;
+        const request = new Uint8Array(16);
+        const view = new DataView(request.buffer);
+        view.setUint16(0, type, true);
+        view.setUint16(2, id, true);
+        view.setUint32(4, revision, true);
+        view.setUint32(8, data.length, true);
+        view.setUint32(12, (this.capabilities & AMP_CAP_OBJECT_CRC32) !== 0 ?
+            crc32(data) : 0, true);
+        const opened = await this.enqueueCommand(AmpChannel.Object, ObjectOpcode.OpenWrite,
+                                                 request, 2000);
+        if (opened.length !== 2) throw new Error("Invalid OBJECT_OPEN_WRITE response");
+        const transactionId = new DataView(opened.buffer, opened.byteOffset,
+                                           opened.byteLength).getUint16(0, true);
+        let open = true;
+        try {
+            const chunkSize = this.negotiatedTxPayload - 6;
+            if (chunkSize <= 0) throw new Error("Negotiated transmit payload is too small");
+            for (let offset = 0; offset < data.length; offset += chunkSize) {
+                const chunk = data.slice(offset, offset + chunkSize);
+                const write = new Uint8Array(6 + chunk.length);
+                const writeView = new DataView(write.buffer);
+                writeView.setUint16(0, transactionId, true);
+                writeView.setUint32(2, offset, true);
+                write.set(chunk, 6);
+                await this.enqueueCommand(AmpChannel.Object, ObjectOpcode.Write, write, 1000);
             }
+            const commit = new Uint8Array(2);
+            new DataView(commit.buffer).setUint16(0, transactionId, true);
+            const committed = await this.enqueueCommand(AmpChannel.Object,
+                                                         ObjectOpcode.Commit, commit, 3000);
+            if (committed.length !== 4) throw new Error("Invalid OBJECT_COMMIT response");
+            const newRevision = new DataView(committed.buffer, committed.byteOffset,
+                                             committed.byteLength).getUint32(0, true);
+            open = false;
+            this.objectRevisions.set(this.objectKey(type, id), newRevision);
+            if (type === ObjectType.ConfigProfile) this.profileRevisions.set(id, newRevision);
+            return newRevision;
+        } catch (error) {
+            if (open) {
+                try { await this.endObjectTransaction(ObjectOpcode.Abort, transactionId, true); }
+                catch { /* preserve original error */ }
+            }
+            throw error;
         }
-        return body;
     }
 
-    packet_process_rgb_config(body: Uint8Array): void {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        for (let slot = 0; slot < body[0]; slot++) {
-            const base = 1 + slot * RGB_ITEM_SIZE;
-            const index = view.getUint16(base, true);
-            const config = this.rgb_configs[index];
-            if (!config) continue;
-            config.mode = body[base + 2];
-            config.rgb.red = body[base + 3];
-            config.rgb.green = body[base + 4];
-            config.rgb.blue = body[base + 5];
-            config.speed = view.getUint16(base + 6, true);
-        }
+    private recordArray(recordSize: number, count: number, records: Uint8Array): Uint8Array {
+        if (records.length !== recordSize * count) throw new Error("Invalid record array size");
+        const header = new Uint8Array(8);
+        const view = new DataView(header.buffer);
+        view.setUint16(0, AMP_CONFIG_RECORD_VERSION, true);
+        view.setUint16(2, recordSize, true);
+        view.setUint32(4, count, true);
+        return concatBytes([header, records]);
     }
 
-    packet_process_keymap(body: Uint8Array): void {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        const layer = body[0];
-        const start = view.getUint16(1, true);
-        const count = body[3];
-        if (!this.keymap[layer]) return;
-        for (let i = 0; i < count; i++) this.keymap[layer][start + i] = view.getUint16(4 + i * 2, true);
+    private section(type: ConfigSection, payload: Uint8Array): Uint8Array {
+        const header = new Uint8Array(8);
+        const view = new DataView(header.buffer);
+        view.setUint16(0, type, true);
+        view.setUint16(2, 1, true);
+        view.setUint32(4, payload.length, true);
+        return concatBytes([header, payload]);
+    }
+
+    private encodeAdvancedConfig(key: IAdvancedKey): Uint8Array {
+        const data = new Uint8Array(ADVANCED_KEY_CONFIG_SIZE);
+        const view = new DataView(data.buffer);
+        data[0] = key.config.mode;
+        data[1] = key.config.calibration_mode;
+        const values = [
+            key.config.activation_value, key.config.deactivation_value,
+            key.config.trigger_distance, key.config.release_distance,
+            key.config.trigger_speed, key.config.release_speed,
+            key.config.upper_deadzone, key.config.lower_deadzone,
+        ];
+        values.forEach((value, index) =>
+            view.setUint16(2 + index * 2, Math.round(value * 65535), true));
+        view.setUint16(18, key.config.upper_bound, true);
+        view.setUint16(20, key.config.lower_bound, true);
+        return data;
+    }
+
+    private decodeAdvancedConfig(index: number, data: Uint8Array): void {
+        const key = this.advanced_keys[index];
+        if (!key || data.length !== ADVANCED_KEY_CONFIG_SIZE) return;
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        key.config.mode = data[0];
+        key.config.calibration_mode = data[1];
+        key.config.activation_value = view.getUint16(2, true) / 65535;
+        key.config.deactivation_value = view.getUint16(4, true) / 65535;
+        key.config.trigger_distance = view.getUint16(6, true) / 65535;
+        key.config.release_distance = view.getUint16(8, true) / 65535;
+        key.config.trigger_speed = view.getUint16(10, true) / 65535;
+        key.config.release_speed = view.getUint16(12, true) / 65535;
+        key.config.upper_deadzone = view.getUint16(14, true) / 65535;
+        key.config.lower_deadzone = view.getUint16(16, true) / 65535;
+        key.config.upper_bound = view.getUint16(18, true);
+        key.config.lower_bound = view.getUint16(20, true);
     }
 
     private keyLocation(id: number): KeyLocation {
@@ -802,50 +859,97 @@ export class LibampKeyboardController extends KeyboardController {
         return location;
     }
 
-    packet_process_dynamic_key(body: Uint8Array): void {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        const index = view.getUint16(0, true);
-        const base = DYNAMIC_KEY_DATA_OFFSET;
-        const type = view.getUint32(base, true);
+    private encodeDynamicKeyPayload(index: number, item: IDynamicKey): Uint8Array {
+        const data = new Uint8Array(DYNAMIC_KEY_SIZE);
+        const view = new DataView(data.buffer);
+        const targetId = (target: number): number => {
+            const location = item.target_keys_location[target];
+            if (!location) throw new Error(`Dynamic key ${index} is missing target key ${target}`);
+            return location.id;
+        };
+        view.setUint32(0, item.type, true);
+        switch (item.type) {
+            case DynamicKeyType.DynamicKeyStroke: {
+                const key = item as DynamicKeyStroke4x4;
+                for (let i = 0; i < 4; i++) view.setUint16(4 + i * 2, key.bindings[i], true);
+                for (let i = 0; i < 4; i++) data[12 + i] = key.key_control[i];
+                view.setUint16(16, Math.round(key.press_begin_distance * 65535), true);
+                view.setUint16(18, Math.round(key.press_fully_distance * 65535), true);
+                view.setUint16(20, Math.round(key.release_begin_distance * 65535), true);
+                view.setUint16(22, Math.round(key.release_fully_distance * 65535), true);
+                view.setUint16(24, targetId(0), true);
+                break;
+            }
+            case DynamicKeyType.DynamicKeyModTap: {
+                const key = item as DynamicKeyModTap;
+                view.setUint16(4, key.bindings[0], true);
+                view.setUint16(6, key.bindings[1], true);
+                view.setUint32(8, key.duration, true);
+                view.setUint16(12, targetId(0), true);
+                break;
+            }
+            case DynamicKeyType.DynamicKeyToggleKey: {
+                const key = item as DynamicKeyToggleKey;
+                view.setUint16(4, key.bindings[0], true);
+                view.setUint16(6, targetId(0), true);
+                break;
+            }
+            case DynamicKeyType.DynamicKeyMutex: {
+                const key = item as DynamicKeyMutex;
+                view.setUint16(4, key.bindings[0], true);
+                view.setUint16(6, key.bindings[1], true);
+                view.setUint16(8, targetId(0), true);
+                view.setUint16(10, targetId(1), true);
+                data[12] = key.mode;
+                break;
+            }
+        }
+        return data;
+    }
+
+    private decodeDynamicKey(index: number, data: Uint8Array): void {
+        if (data.length !== DYNAMIC_KEY_SIZE || index >= this.dynamic_keys.length) return;
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const type = view.getUint32(0, true);
         let item: IDynamicKey;
         switch (type) {
             case DynamicKeyType.DynamicKeyStroke: {
                 const key = new DynamicKeyStroke4x4();
-                for (let i = 0; i < 4; i++) key.bindings[i] = view.getUint16(base + 4 + i * 2, true);
-                for (let i = 0; i < 4; i++) key.key_control[i] = body[base + 12 + i];
-                key.press_begin_distance = view.getUint16(base + 16, true) / 65535;
-                key.press_fully_distance = view.getUint16(base + 18, true) / 65535;
-                key.release_begin_distance = view.getUint16(base + 20, true) / 65535;
-                key.release_fully_distance = view.getUint16(base + 22, true) / 65535;
-                key.target_keys_location = [this.keyLocation(view.getUint16(base + 24, true))];
+                for (let i = 0; i < 4; i++) key.bindings[i] = view.getUint16(4 + i * 2, true);
+                for (let i = 0; i < 4; i++) key.key_control[i] = data[12 + i];
+                key.press_begin_distance = view.getUint16(16, true) / 65535;
+                key.press_fully_distance = view.getUint16(18, true) / 65535;
+                key.release_begin_distance = view.getUint16(20, true) / 65535;
+                key.release_fully_distance = view.getUint16(22, true) / 65535;
+                key.target_keys_location = [this.keyLocation(view.getUint16(24, true))];
                 item = key;
                 break;
             }
             case DynamicKeyType.DynamicKeyModTap: {
                 const key = new DynamicKeyModTap();
-                key.bindings[0] = view.getUint16(base + 4, true);
-                key.bindings[1] = view.getUint16(base + 6, true);
-                key.duration = view.getUint32(base + 8, true);
-                key.target_keys_location = [this.keyLocation(view.getUint16(base + 12, true))];
+                key.bindings[0] = view.getUint16(4, true);
+                key.bindings[1] = view.getUint16(6, true);
+                key.duration = view.getUint32(8, true);
+                key.target_keys_location = [this.keyLocation(view.getUint16(12, true))];
                 item = key;
                 break;
             }
             case DynamicKeyType.DynamicKeyToggleKey: {
                 const key = new DynamicKeyToggleKey();
-                key.bindings[0] = view.getUint16(base + 4, true);
-                key.target_keys_location = [this.keyLocation(view.getUint16(base + 6, true))];
+                key.bindings[0] = view.getUint16(4, true);
+                key.target_keys_location = [this.keyLocation(view.getUint16(6, true))];
                 item = key;
                 break;
             }
             case DynamicKeyType.DynamicKeyMutex: {
                 const key = new DynamicKeyMutex();
-                key.bindings[0] = view.getUint16(base + 4, true);
-                key.bindings[1] = view.getUint16(base + 6, true);
+                key.bindings[0] = view.getUint16(4, true);
+                key.bindings[1] = view.getUint16(6, true);
                 key.target_keys_location = [
-                    this.keyLocation(view.getUint16(base + 8, true)),
-                    this.keyLocation(view.getUint16(base + 10, true)),
+                    this.keyLocation(view.getUint16(8, true)),
+                    this.keyLocation(view.getUint16(10, true)),
                 ];
-                key.mode = body[base + 12];
+                key.mode = data[12];
                 item = key;
                 break;
             }
@@ -856,220 +960,296 @@ export class LibampKeyboardController extends KeyboardController {
         this.dynamic_keys[index] = item;
     }
 
-    private encodeDynamicKey(index: number, item: IDynamicKey): Uint8Array {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        const targetId = (target: number): number => {
-            const location = item.target_keys_location[target];
-            if (!location) throw new Error(`Dynamic key ${index} is missing target key ${target}`);
-            return location.id;
-        };
-        view.setUint16(0, index, true);
-        const base = DYNAMIC_KEY_DATA_OFFSET;
-        view.setUint32(base, item.type, true);
-        switch (item.type) {
-            case DynamicKeyType.DynamicKeyStroke: {
-                const key = item as DynamicKeyStroke4x4;
-                for (let i = 0; i < 4; i++) view.setUint16(base + 4 + i * 2, key.bindings[i], true);
-                for (let i = 0; i < 4; i++) body[base + 12 + i] = key.key_control[i];
-                view.setUint16(base + 16, key.press_begin_distance * 65535, true);
-                view.setUint16(base + 18, key.press_fully_distance * 65535, true);
-                view.setUint16(base + 20, key.release_begin_distance * 65535, true);
-                view.setUint16(base + 22, key.release_fully_distance * 65535, true);
-                view.setUint16(base + 24, targetId(0), true);
-                break;
+    private encodeConfigDocument(profileId: number): Uint8Array {
+        let flags = 0;
+        if (this.config.nkro) flags |= 1 << KeyboardConfigCode.KeyboardConfigNkro;
+        if (this.config.winlock) flags |= 1 << KeyboardConfigCode.KeyboardConfigWinlock;
+        if (this.config.continuous_poll) flags |= 1 << KeyboardConfigCode.KeyboardConfigContinousPoll;
+        if (this.config.enable_report) flags |= 1 << KeyboardConfigCode.KeyboardConfigEnableReport;
+        const general = this.section(ConfigSection.General,
+                                     new Uint8Array([flags, 0, 0, 0]));
+
+        const advancedRecords = concatBytes(
+            this.advanced_keys.map(key => this.encodeAdvancedConfig(key)),
+        );
+        const advanced = this.section(
+            ConfigSection.AdvancedKeys,
+            this.recordArray(ADVANCED_KEY_CONFIG_SIZE, this.advanced_keys.length,
+                             advancedRecords),
+        );
+
+        const flattenedKeymap = this.keymap.flat();
+        const keymapRecords = new Uint8Array(flattenedKeymap.length * 2);
+        const keymapView = new DataView(keymapRecords.buffer);
+        flattenedKeymap.forEach((keycode, index) => keymapView.setUint16(index * 2, keycode, true));
+        const keymap = this.section(
+            ConfigSection.Keymap,
+            this.recordArray(2, flattenedKeymap.length, keymapRecords),
+        );
+
+        const sections = [general, advanced, keymap];
+        if (this.feature.rgb_flag) {
+            const base = new Uint8Array(RGB_BASE_SIZE);
+            const baseView = new DataView(base.buffer);
+            base[0] = this.rgb_base_config.mode;
+            base[1] = this.rgb_base_config.rgb.red;
+            base[2] = this.rgb_base_config.rgb.green;
+            base[3] = this.rgb_base_config.rgb.blue;
+            base[4] = this.rgb_base_config.secondary_rgb.red;
+            base[5] = this.rgb_base_config.secondary_rgb.green;
+            base[6] = this.rgb_base_config.secondary_rgb.blue;
+            baseView.setInt16(7, this.rgb_base_config.speed, true);
+            baseView.setUint16(9, this.rgb_base_config.direction, true);
+            base[11] = this.rgb_base_config.density;
+            base[12] = this.rgb_base_config.brightness;
+            const records = new Uint8Array(this.rgb_configs.length * RGB_CONFIG_SIZE);
+            const recordsView = new DataView(records.buffer);
+            this.rgb_configs.forEach((config, index) => {
+                const offset = index * RGB_CONFIG_SIZE;
+                records[offset] = config.mode;
+                records[offset + 1] = config.rgb.red;
+                records[offset + 2] = config.rgb.green;
+                records[offset + 3] = config.rgb.blue;
+                recordsView.setInt16(offset + 4, config.speed, true);
+            });
+            sections.push(this.section(
+                ConfigSection.Rgb,
+                concatBytes([base, this.recordArray(RGB_CONFIG_SIZE,
+                    this.rgb_configs.length, records)]),
+            ));
+        }
+
+        if (this.dynamic_keys.length > 0) {
+            const records: Uint8Array[] = [];
+            this.dynamic_keys.forEach((item, index) => {
+                const payload = this.encodeDynamicKeyPayload(index, item);
+                const header = new Uint8Array(8);
+                const view = new DataView(header.buffer);
+                view.setUint16(0, index, true);
+                view.setUint16(2, item.type, true);
+                view.setUint16(4, 1, true);
+                view.setUint16(6, payload.length, true);
+                records.push(header, payload);
+            });
+            sections.push(this.section(ConfigSection.DynamicKeys, concatBytes(records)));
+        }
+
+        if (this.macros.length > 0) {
+            const actionCount = this.macros.reduce((sum, macro) => sum + macro.length, 0);
+            const records = new Uint8Array(actionCount * MACRO_ACTION_SIZE);
+            const view = new DataView(records.buffer);
+            let record = 0;
+            for (const macro of this.macros) {
+                for (const action of macro) {
+                    const offset = record++ * MACRO_ACTION_SIZE;
+                    view.setUint32(offset, action.delay, true);
+                    view.setUint16(offset + 4, action.event.key_id, true);
+                    records[offset + 6] = action.event.is_virtual ? 1 : 0;
+                    records[offset + 7] = action.event.event;
+                    view.setUint16(offset + 8, action.event.keycode, true);
+                }
             }
-            case DynamicKeyType.DynamicKeyModTap: {
-                const key = item as DynamicKeyModTap;
-                view.setUint16(base + 4, key.bindings[0], true);
-                view.setUint16(base + 6, key.bindings[1], true);
-                view.setUint32(base + 8, key.duration, true);
-                view.setUint16(base + 12, targetId(0), true);
-                break;
-            }
-            case DynamicKeyType.DynamicKeyToggleKey: {
-                const key = item as DynamicKeyToggleKey;
-                view.setUint16(base + 4, key.bindings[0], true);
-                view.setUint16(base + 6, targetId(0), true);
-                break;
-            }
-            case DynamicKeyType.DynamicKeyMutex: {
-                const key = item as DynamicKeyMutex;
-                view.setUint16(base + 4, key.bindings[0], true);
-                view.setUint16(base + 6, key.bindings[1], true);
-                view.setUint16(base + 8, targetId(0), true);
-                view.setUint16(base + 10, targetId(1), true);
-                body[base + 12] = key.mode;
-                break;
-            }
+            sections.push(this.section(
+                ConfigSection.Macros,
+                this.recordArray(MACRO_ACTION_SIZE, actionCount, records),
+            ));
         }
-        return body;
+
+        const header = new Uint8Array(12);
+        const headerView = new DataView(header.buffer);
+        headerView.setUint32(0, AMP_CONFIG_MAGIC, true);
+        headerView.setUint16(4, AMP_CONFIG_SCHEMA_VERSION, true);
+        headerView.setUint16(6, profileId, true);
+        headerView.setUint32(8, sections.length, true);
+        return concatBytes([header, ...sections]);
     }
 
-    packet_process_profile_index(body: Uint8Array): void {
-        this.profile_index = body[0];
-    }
-
-    private getConfigValue(index: number): boolean {
-        switch (index) {
-            case KeyboardConfigCode.KeyboardConfigDebug: return this.config.debug;
-            case KeyboardConfigCode.KeyboardConfigNkro: return this.config.nkro;
-            case KeyboardConfigCode.KeyboardConfigWinlock: return this.config.winlock;
-            case KeyboardConfigCode.KeyboardConfigContinousPoll: return this.config.continuous_poll;
-            case KeyboardConfigCode.KeyboardConfigEnableReport: return this.config.enable_report;
-            case KeyboardConfigCode.KeyboardConfigConsole: return this.config.console;
-            default: return false;
+    private parseRecordArray(payload: Uint8Array, expectedSize: number): {
+        count: number;
+        size: number;
+        records: Uint8Array;
+    } {
+        if (payload.length < 8) throw new Error("Truncated config record array");
+        const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+        const version = view.getUint16(0, true);
+        const size = view.getUint16(2, true);
+        const count = view.getUint32(4, true);
+        if (version < 1 || size < expectedSize || 8 + size * count !== payload.length) {
+            throw new Error("Unsupported config record array");
         }
+        return { count, size, records: payload.slice(8) };
     }
 
-    private setConfigValue(index: number, value: boolean): void {
-        switch (index) {
-            case KeyboardConfigCode.KeyboardConfigDebug: this.config.debug = value; break;
-            case KeyboardConfigCode.KeyboardConfigNkro: this.config.nkro = value; break;
-            case KeyboardConfigCode.KeyboardConfigWinlock: this.config.winlock = value; break;
-            case KeyboardConfigCode.KeyboardConfigContinousPoll: this.config.continuous_poll = value; break;
-            case KeyboardConfigCode.KeyboardConfigEnableReport: this.config.enable_report = value; break;
-            case KeyboardConfigCode.KeyboardConfigConsole: this.config.console = value; break;
+    private decodeConfigDocument(document: Uint8Array, expectedProfile: number): void {
+        if (document.length < 12) throw new Error("Truncated config document");
+        const view = new DataView(document.buffer, document.byteOffset, document.byteLength);
+        if (view.getUint32(0, true) !== AMP_CONFIG_MAGIC ||
+            view.getUint16(4, true) !== AMP_CONFIG_SCHEMA_VERSION ||
+            view.getUint16(6, true) !== expectedProfile) {
+            throw new Error("Unsupported config document");
         }
-    }
+        const sectionCount = view.getUint32(8, true);
+        let offset = 12;
+        for (let sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++) {
+            if (offset + 8 > document.length) throw new Error("Truncated config section");
+            const type = view.getUint16(offset, true);
+            const version = view.getUint16(offset + 2, true);
+            const length = view.getUint32(offset + 4, true);
+            offset += 8;
+            if (offset + length > document.length) throw new Error("Invalid config section length");
+            const payload = document.slice(offset, offset + length);
+            offset += length;
+            if (version !== 1) continue;
 
-    private encodeConfig(includeValues: boolean): Uint8Array {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        body[0] = KeyboardConfigCode.KeyboardConfigNum;
-        for (let i = 0; i < body[0]; i++) {
-            body[1 + i * 2] = i;
-            if (includeValues) body[2 + i * 2] = this.getConfigValue(i) ? 1 : 0;
-        }
-        return body;
-    }
-
-    packet_process_config(body: Uint8Array): void {
-        for (let i = 0; i < body[0]; i++) this.setConfigValue(body[1 + i * 2], body[2 + i * 2] !== 0);
-    }
-
-    private applyDebugPacket(body: Uint8Array): { tick: number; updated_keys: number[] } {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        const updated_keys: number[] = [];
-        for (let i = 0; i < body[0]; i++) {
-            const base = 5 + DEBUG_ITEM_SIZE * i;
-            const index = view.getUint16(base, true);
-            updated_keys.push(index);
-            const key = this.advanced_keys[index];
-            if (!key) continue;
-            key.state = body[base + 2] !== 0;
-            key.report_state = body[base + 3] !== 0;
-            key.value = view.getUint16(base + 4, true) / 65535;
-            key.raw = view.getUint16(base + 6, true);
-            key.filtered_raw = view.getUint16(base + 8, true);
-        }
-        return { tick: view.getUint32(1, true), updated_keys };
-    }
-
-    private dispatchDebugData(tick: number, updated_keys: number[]): void {
-        this.dispatchEvent(new CustomEvent("updateDebugData", { detail: { tick, updated_keys } }));
-    }
-
-    private processDebugResults(results: Uint8Array[]): void {
-        let tick = 0;
-        const updated: number[] = [];
-        const seen = new Set<number>();
-        for (const body of results) {
-            const result = this.applyDebugPacket(body);
-            tick = result.tick;
-            for (const id of result.updated_keys) {
-                if (!seen.has(id)) {
-                    seen.add(id);
-                    updated.push(id);
+            if (type === ConfigSection.General && payload.length >= 4) {
+                const flags = payload[0];
+                this.config.nkro = (flags & (1 << KeyboardConfigCode.KeyboardConfigNkro)) !== 0;
+                this.config.winlock = (flags & (1 << KeyboardConfigCode.KeyboardConfigWinlock)) !== 0;
+                this.config.continuous_poll =
+                    (flags & (1 << KeyboardConfigCode.KeyboardConfigContinousPoll)) !== 0;
+                this.config.enable_report =
+                    (flags & (1 << KeyboardConfigCode.KeyboardConfigEnableReport)) !== 0;
+            } else if (type === ConfigSection.AdvancedKeys) {
+                const array = this.parseRecordArray(payload, ADVANCED_KEY_CONFIG_SIZE);
+                for (let index = 0; index < Math.min(array.count, this.advanced_keys.length); index++) {
+                    this.decodeAdvancedConfig(index, array.records.slice(
+                        index * array.size,
+                        index * array.size + ADVANCED_KEY_CONFIG_SIZE,
+                    ));
+                }
+            } else if (type === ConfigSection.Keymap) {
+                const array = this.parseRecordArray(payload, 2);
+                const recordsView = new DataView(array.records.buffer,
+                                                 array.records.byteOffset,
+                                                 array.records.byteLength);
+                let record = 0;
+                for (const layer of this.keymap) {
+                    for (let key = 0; key < layer.length && record < array.count; key++) {
+                        layer[key] = recordsView.getUint16(record++ * array.size, true);
+                    }
+                }
+            } else if (type === ConfigSection.Rgb && payload.length >= RGB_BASE_SIZE + 8) {
+                const baseView = new DataView(payload.buffer, payload.byteOffset, RGB_BASE_SIZE);
+                this.rgb_base_config.mode = payload[0];
+                this.rgb_base_config.rgb = { red: payload[1], green: payload[2], blue: payload[3] };
+                this.rgb_base_config.secondary_rgb = {
+                    red: payload[4], green: payload[5], blue: payload[6],
+                };
+                this.rgb_base_config.speed = baseView.getInt16(7, true);
+                this.rgb_base_config.direction = baseView.getUint16(9, true);
+                this.rgb_base_config.density = payload[11];
+                this.rgb_base_config.brightness = payload[12];
+                const array = this.parseRecordArray(payload.slice(RGB_BASE_SIZE), RGB_CONFIG_SIZE);
+                const recordsView = new DataView(array.records.buffer,
+                                                 array.records.byteOffset,
+                                                 array.records.byteLength);
+                for (let index = 0; index < Math.min(array.count, this.rgb_configs.length); index++) {
+                    const recordOffset = index * array.size;
+                    this.rgb_configs[index].mode = array.records[recordOffset];
+                    this.rgb_configs[index].rgb = {
+                        red: array.records[recordOffset + 1],
+                        green: array.records[recordOffset + 2],
+                        blue: array.records[recordOffset + 3],
+                    };
+                    this.rgb_configs[index].speed = recordsView.getInt16(recordOffset + 4, true);
+                }
+            } else if (type === ConfigSection.DynamicKeys) {
+                let recordOffset = 0;
+                while (recordOffset < payload.length) {
+                    if (recordOffset + 8 > payload.length) throw new Error("Truncated DynamicKey record");
+                    const recordView = new DataView(payload.buffer,
+                                                    payload.byteOffset + recordOffset,
+                                                    payload.length - recordOffset);
+                    const index = recordView.getUint16(0, true);
+                    const recordVersion = recordView.getUint16(4, true);
+                    const payloadLength = recordView.getUint16(6, true);
+                    recordOffset += 8;
+                    if (recordOffset + payloadLength > payload.length) {
+                        throw new Error("Invalid DynamicKey record length");
+                    }
+                    if (recordVersion === 1 && payloadLength >= DYNAMIC_KEY_SIZE) {
+                        this.decodeDynamicKey(index,
+                            payload.slice(recordOffset, recordOffset + DYNAMIC_KEY_SIZE));
+                    }
+                    recordOffset += payloadLength;
+                }
+            } else if (type === ConfigSection.Macros) {
+                const array = this.parseRecordArray(payload, MACRO_ACTION_SIZE);
+                const recordsView = new DataView(array.records.buffer,
+                                                 array.records.byteOffset,
+                                                 array.records.byteLength);
+                let record = 0;
+                for (let macro = 0; macro < this.macros.length; macro++) {
+                    for (let index = 0;
+                         index < this.macros[macro].length && record < array.count;
+                         index++) {
+                        const recordOffset = record++ * array.size;
+                        this.macros[macro][index] = {
+                            delay: recordsView.getUint32(recordOffset, true),
+                            event: {
+                                key_id: recordsView.getUint16(recordOffset + 4, true),
+                                is_virtual: array.records[recordOffset + 6] !== 0,
+                                event: array.records[recordOffset + 7],
+                                keycode: recordsView.getUint16(recordOffset + 8, true),
+                            },
+                        };
+                    }
                 }
             }
         }
-        if (updated.length > 0) this.dispatchDebugData(tick, updated);
+        if (offset !== document.length) throw new Error("Trailing config document data");
     }
 
-    packet_process_debug(body: Uint8Array): void {
-        const result = this.applyDebugPacket(body);
-        this.dispatchDebugData(result.tick, result.updated_keys);
+    private async readConfigObject(): Promise<void> {
+        const document = await this.getObject(ObjectType.ConfigProfile, this.profile_index);
+        this.decodeConfigDocument(document, this.profile_index);
     }
 
-    packet_process_version(body: Uint8Array): boolean {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        this.firmware_version.major = view.getUint16(0, true);
-        this.firmware_version.minor = view.getUint16(2, true);
-        this.firmware_version.patch = view.getUint16(4, true);
-        const infoLength = Math.min(body[6], 51);
-        this.firmware_version.info = new TextDecoder().decode(body.slice(7, 7 + infoLength)).replace(/\0/g, "");
-        return true;
-    }
-
-    packet_process_macro(body: Uint8Array): void {
-        const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        const macroIndex = body[0];
-        if (!this.macros[macroIndex]) this.macros[macroIndex] = [];
-        for (let i = 0; i < body[1]; i++) {
-            const base = 2 + i * MACRO_ACTION_SIZE;
-            const index = view.getUint16(base + 4, true);
-            this.macros[macroIndex][index] = {
-                delay: view.getUint32(base, true),
-                event: {
-                    key_id: view.getUint16(base + 6, true),
-                    is_virtual: body[base + 8] !== 0,
-                    event: body[base + 9],
-                    keycode: view.getUint16(base + 10, true),
-                },
-            };
+    private async writeConfigObject(profileId = this.profile_index): Promise<void> {
+        const document = this.encodeConfigDocument(profileId);
+        const expected = this.profileRevisions.get(profileId) ?? 0;
+        try {
+            await this.setObject(ObjectType.ConfigProfile, profileId, document, expected);
+        } catch (error) {
+            if (error instanceof AmpDeviceError && error.status === AmpStatus.StaleRevision) {
+                await this.refreshObjectRevision(ObjectType.ConfigProfile, profileId);
+                throw new ConfigurationTaskRestartError("save");
+            }
+            throw error;
         }
     }
-
-    private encodeMacroPage(macroIndex: number, start: number, count: number, includeValues: boolean): Uint8Array {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        body[0] = macroIndex;
-        body[1] = count;
-        for (let i = 0; i < count; i++) {
-            const index = start + i;
-            const base = 2 + i * MACRO_ACTION_SIZE;
-            view.setUint16(base + 4, index, true);
-            if (!includeValues) continue;
-            const action = this.macros[macroIndex]?.[index];
-            if (!action) continue;
-            view.setUint32(base, action.delay, true);
-            view.setUint16(base + 6, action.event.key_id, true);
-            body[base + 8] = action.event.is_virtual ? 1 : 0;
-            body[base + 9] = action.event.event;
-            view.setUint16(base + 10, action.event.keycode, true);
-        }
-        return body;
-    }
-
-    get_connection_state(): boolean { return this.device !== undefined; }
-    fetch(): void { throw new Error("Method not implemented."); }
 
     async save(): Promise<void> {
-        await this.runConfigurationTask("save", SAVE_TASK_RETRY_COUNT, async () => {
-            await this.write_config();
-            await this.write_advanced_keys();
-            await this.write_rgb_configs();
-            await this.write_keymap();
-            await this.write_dynamic_keys();
-            await this.write_macros();
-            if (this.feature.script_level !== ScriptLevel.Disable) {
-                await this.write_script_source(this.script_source);
-                if (this.feature.script_level === ScriptLevel.AOT) {
-                    await this.write_script_bytecode(this.script_bytecode);
+        const generation = this.connectionGeneration;
+        const profileId = this.profile_index;
+        try {
+            await this.runConfigurationTask("save", SAVE_TASK_RETRY_COUNT, async () => {
+                await this.writeConfigObject(profileId);
+                if (this.feature.script_level !== ScriptLevel.Disable) {
+                    await this.write_script_source(this.script_source);
+                    if (this.feature.script_level === ScriptLevel.AOT) {
+                        await this.write_script_bytecode(this.script_bytecode);
+                    }
                 }
+            });
+        } finally {
+            if (generation === this.connectionGeneration && this.reloadAfterSave) {
+                this.reloadAfterSave = false;
+                this.scheduleReload();
             }
-        });
+        }
     }
 
-    private async sendEvent(event: number, keycode: number, id = 0, isVirtual = true, useKeymap = false): Promise<void> {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        body[0] = event;
+    private async sendEvent(event: number, keycode: number, id = 0,
+                            isVirtual = true, useKeymap = false): Promise<void> {
+        const payload = new Uint8Array(7);
+        const view = new DataView(payload.buffer);
+        payload[0] = event;
         view.setUint16(1, keycode, true);
         view.setUint16(3, id, true);
-        body[5] = isVirtual ? 1 : 0;
-        body[6] = useKeymap ? 1 : 0;
-        await this.enqueueCommand(PacketCode.Event, 0, body, 1000);
+        payload[5] = isVirtual ? 1 : 0;
+        payload[6] = useKeymap ? 1 : 0;
+        await this.enqueueCommand(AmpChannel.Control, ControlOpcode.KeyEvent, payload, 1000);
     }
 
     flash(): void { void this.sendEvent(0x03, Keycode.KeyboardOperation | (KeyboardKeycode.KeyboardSave << 8)); }
@@ -1080,46 +1260,63 @@ export class LibampKeyboardController extends KeyboardController {
 
     async read_data(dispatchUpdate = true): Promise<void> {
         const generation = this.connectionGeneration;
-        await this.read_config();
-        if (this.feature.advanced_key_flag) await this.read_advanced_keys();
-        if (this.feature.rgb_flag) await this.read_rgb_configs();
-        await this.read_keymap();
-        if (this.dynamic_keys.length > 0) await this.read_dynamic_keys();
-        if (this.macros.length > 0) await this.read_macros();
-        if (this.profile_number > 1) await this.read_config_index();
+        await this.readConfigObject();
         if (this.feature.script_level !== ScriptLevel.Disable) {
             await this.read_script_source();
             if (this.feature.script_level === ScriptLevel.AOT) await this.read_script_bytecode();
         }
+        await this.write_config();
         if (dispatchUpdate && generation === this.connectionGeneration) {
             this.dispatchEvent(new Event("updateData"));
         }
+    }
+
+    private applyHello(payload: Uint8Array): void {
+        if (payload.length !== AMP_FRAME_PAYLOAD_SIZE) throw new Error("Invalid HELLO response");
+        const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+        this.negotiatedTxPayload = Math.min(view.getUint16(0, true), AMP_FRAME_PAYLOAD_SIZE);
+        this.negotiatedRxPayload = Math.min(view.getUint16(2, true), AMP_FRAME_PAYLOAD_SIZE);
+        this.capabilities = view.getUint32(4, true);
+        this.profile_index = view.getUint16(12, true);
+        this.profile_number = view.getUint16(14, true);
+        this.firmware_version.major = view.getUint16(16, true);
+        this.firmware_version.minor = view.getUint16(18, true);
+        this.firmware_version.patch = view.getUint16(20, true);
+        const infoLength = Math.min(payload[38], 13);
+        this.firmware_version.info = this.consoleDecoder
+            .decode(payload.slice(39, 39 + infoLength)).replace(/\0/g, "");
+        if ((this.capabilities & AMP_CAP_SCRIPT_BYTECODE) !== 0) {
+            this.feature.script_level = ScriptLevel.AOT;
+        } else if ((this.capabilities & AMP_CAP_SCRIPT_SOURCE) !== 0) {
+            this.feature.script_level = ScriptLevel.JIT;
+        } else {
+            this.feature.script_level = ScriptLevel.Disable;
+        }
+    }
+
+    private async hello(): Promise<void> {
+        const payload = new Uint8Array(8);
+        const view = new DataView(payload.buffer);
+        view.setUint16(0, AMP_FRAME_PAYLOAD_SIZE, true);
+        view.setUint16(2, AMP_FRAME_PAYLOAD_SIZE, true);
+        view.setUint32(4, 0, true);
+        this.applyHello(await this.enqueueCommand(AmpChannel.Control,
+                                                  ControlOpcode.Hello, payload, 1500, true));
     }
 
     async request(): Promise<void> {
         const generation = this.connectionGeneration;
         let reloadStarted = false;
         try {
-            const version = await this.request_version();
+            await this.hello();
             if (generation !== this.connectionGeneration) return;
-            if (!version) {
-                const error = new Error("Unable to read firmware version");
-                this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
-                return;
-            }
-            if (!this.isSupportedFirmwareVersion()) {
-                const error = new Error(
-                    `Unsupported firmware version ${version.major}.${version.minor}.${version.patch}`,
-                );
-                this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
-                return;
-            }
             reloadStarted = true;
             await this.runReload(generation);
         } catch (error) {
-            if (generation !== this.connectionGeneration) return;
-            console.error("Error loading config:", error);
-            this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+            if (generation === this.connectionGeneration) {
+                console.error("Error loading config:", error);
+                this.dispatchEvent(new CustomEvent("updateDataError", { detail: { error } }));
+            }
         } finally {
             if (generation === this.connectionGeneration && !reloadStarted) {
                 this.profileSwitchReloadPending = false;
@@ -1128,207 +1325,160 @@ export class LibampKeyboardController extends KeyboardController {
         }
     }
 
-    private warnDebugRequestDisrupted(error: unknown): void {
-        const now = Date.now();
-        if (now - this.lastDebugTimeoutWarningAt < 2000) return;
-        this.lastDebugTimeoutWarningAt = now;
-        console.warn("Debug request disrupted, skipping current frame:", error);
+    private shouldSkipDebugRequest(): boolean {
+        return this.activeConfigurationTask !== null || this.isReloading ||
+            this.reloadTimer !== null || this.profileSwitchReloadPending;
+    }
+
+    private applyDebugData(payload: Uint8Array): void {
+        if (payload.length < 9) return;
+        const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+        const count = payload[8];
+        if (payload.length !== 9 + count * DEBUG_ITEM_SIZE) return;
+        const updatedKeys: number[] = [];
+        for (let index = 0; index < count; index++) {
+            const offset = 9 + index * DEBUG_ITEM_SIZE;
+            const keyIndex = view.getUint16(offset, true);
+            const key = this.advanced_keys[keyIndex];
+            updatedKeys.push(keyIndex);
+            if (!key) continue;
+            key.state = payload[offset + 2] !== 0;
+            key.report_state = payload[offset + 3] !== 0;
+            key.value = view.getUint16(offset + 4, true) / 65535;
+            key.raw = view.getUint16(offset + 6, true);
+            key.filtered_raw = view.getUint16(offset + 8, true);
+        }
+        if (updatedKeys.length > 0) {
+            this.dispatchEvent(new CustomEvent("updateDebugData", {
+                detail: { tick: view.getUint32(4, true), updated_keys: updatedKeys },
+            }));
+        }
     }
 
     private async requestDebugIds(ids: number[]): Promise<void> {
         if (this.shouldSkipDebugRequest() || this.isDebugRequestRunning) return;
         this.isDebugRequestRunning = true;
-        const results: Uint8Array[] = [];
         try {
-            for (let start = 0; start < ids.length; start += DEBUG_KEYS_PER_PACKET) {
-                if (this.shouldSkipDebugRequest()) break;
-                const page = ids.slice(start, start + DEBUG_KEYS_PER_PACKET);
-                const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-                const view = new DataView(body.buffer);
-                body[0] = page.length;
-                page.forEach((id, i) => view.setUint16(5 + i * DEBUG_ITEM_SIZE, id, true));
-                try {
-                    results.push(await this.enqueueCommand(PacketCode.Get, PacketData.Debug, body, this.debugRequestTimeoutMs));
-                } catch (error) {
-                    this.warnDebugRequestDisrupted(error);
-                    break;
-                }
+            const keysPerPacket = Math.min(
+                Math.floor((this.negotiatedTxPayload - 1) / 2),
+                Math.floor((this.negotiatedRxPayload - 9) / DEBUG_ITEM_SIZE),
+            );
+            if (keysPerPacket <= 0) throw new Error("Negotiated payload is too small for debug data");
+            for (let start = 0; start < ids.length; start += keysPerPacket) {
+                const page = ids.slice(start, start + keysPerPacket);
+                const payload = new Uint8Array(1 + page.length * 2);
+                const view = new DataView(payload.buffer);
+                payload[0] = page.length;
+                page.forEach((id, index) => view.setUint16(1 + index * 2, id, true));
+                this.applyDebugData(await this.enqueueCommand(
+                    AmpChannel.Debug, DebugOpcode.Sample, payload,
+                    this.debugRequestTimeoutMs,
+                ));
             }
-            this.processDebugResults(results);
+        } catch (error) {
+            const now = Date.now();
+            if (now - this.lastDebugTimeoutWarningAt > 2000) {
+                this.lastDebugTimeoutWarningAt = now;
+                console.warn("Debug request disrupted, skipping current frame:", error);
+            }
         } finally {
             this.isDebugRequestRunning = false;
         }
     }
 
     async request_debug(): Promise<void> {
-        await this.requestDebugIds(this.advanced_keys.map((_, index) => index));
+        await this.requestDebugIds(this.advanced_keys.map((_key, index) => index));
     }
 
     async request_debug_at(ids: number[]): Promise<void> {
-        if (!ids || ids.length === 0 || this.shouldSkipDebugRequest()) return;
         await this.requestDebugIds(ids);
     }
 
-    start_debug(): void { void this.sendEvent(0x03, Keycode.KeyboardOperation | ((32 | (1 << 6)) << 8)); }
-    stop_debug(): void { void this.sendEvent(0x03, Keycode.KeyboardOperation | (32 << 8)); }
-
-    async send_advanced_key_packet(index: number, advancedKey: IAdvancedKey): Promise<void> {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        body[0] = 1;
-        this.encodeAdvancedKeyItem(body, 0, index, advancedKey);
-        await this.enqueueCommand(PacketCode.Set, PacketData.AdvancedKey, body);
+    start_debug(): void {
+        this.config.debug = true;
+        const payload = new Uint8Array([0]);
+        void this.enqueueCommand(AmpChannel.Debug, DebugOpcode.Subscribe, payload)
+            .then(() => { this.debugSubscribed = true; });
     }
 
-    async send_keymap_packet(layer: number, start: number, length: number, keymap: number[]): Promise<void> {
-        if (!Number.isInteger(length) || length < 0 || length > KEYMAP_KEYS_PER_PACKET) {
-            throw new RangeError(`Keymap packet length must be between 0 and ${KEYMAP_KEYS_PER_PACKET}`);
-        }
-        if (keymap.length !== length) throw new RangeError(`Keymap packet length ${length} does not match ${keymap.length} keycodes`);
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        body[0] = layer;
-        view.setUint16(1, start, true);
-        body[3] = length;
-        keymap.forEach((keycode, i) => view.setUint16(4 + i * 2, keycode, true));
-        await this.enqueueCommand(PacketCode.Set, PacketData.Keymap, body);
-    }
-
-    async send_dynamic_key_packet(index: number, dynamicKey: IDynamicKey): Promise<void> {
-        await this.enqueueCommand(PacketCode.Set, PacketData.DynamicKey, this.encodeDynamicKey(index, dynamicKey));
-    }
-
-    async send_rgb_base_packet(config: IRGBBaseConfig): Promise<void> {
-        await this.enqueueCommand(PacketCode.Set, PacketData.RgbBaseConfig, this.encodeRgbBase(config));
-    }
-
-    async send_rgb_packet(index: number, config: IRGBConfig): Promise<void> {
-        const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-        const view = new DataView(body.buffer);
-        body[0] = 1;
-        view.setUint16(1, index, true);
-        body[3] = config.mode;
-        body[4] = config.rgb.red;
-        body[5] = config.rgb.green;
-        body[6] = config.rgb.blue;
-        view.setUint16(7, config.speed, true);
-        await this.enqueueCommand(PacketCode.Set, PacketData.RgbConfig, body);
-    }
-
-    async write_advanced_keys(): Promise<void> {
-        for (let start = 0; start < this.advanced_keys.length; start += ADVANCED_KEYS_PER_PACKET) {
-            const count = Math.min(ADVANCED_KEYS_PER_PACKET, this.advanced_keys.length - start);
-            const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            body[0] = count;
-            for (let slot = 0; slot < count; slot++) this.encodeAdvancedKeyItem(body, slot, start + slot, this.advanced_keys[start + slot]);
-            await this.enqueueCommand(PacketCode.Set, PacketData.AdvancedKey, body);
-        }
-    }
-
-    async read_advanced_keys(): Promise<void> {
-        for (let start = 0; start < this.advanced_keys.length; start += ADVANCED_KEYS_PER_PACKET) {
-            const count = Math.min(ADVANCED_KEYS_PER_PACKET, this.advanced_keys.length - start);
-            const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            const view = new DataView(body.buffer);
-            body[0] = count;
-            for (let slot = 0; slot < count; slot++) view.setUint16(1 + slot * ADVANCED_KEY_ITEM_SIZE, start + slot, true);
-            this.packet_process_advanced_key(await this.enqueueCommand(PacketCode.Get, PacketData.AdvancedKey, body));
-        }
-    }
-
-    async write_rgb_configs(): Promise<void> {
-        await this.send_rgb_base_packet(this.rgb_base_config);
-        for (let start = 0; start < this.rgb_configs.length; start += RGB_KEYS_PER_PACKET) {
-            const count = Math.min(RGB_KEYS_PER_PACKET, this.rgb_configs.length - start);
-            await this.enqueueCommand(PacketCode.Set, PacketData.RgbConfig, this.encodeRgbItems(start, count, true));
-        }
-    }
-
-    async read_rgb_configs(): Promise<void> {
-        this.packet_process_rgb_base_config(await this.enqueueCommand(PacketCode.Get, PacketData.RgbBaseConfig));
-        for (let start = 0; start < this.rgb_configs.length; start += RGB_KEYS_PER_PACKET) {
-            const count = Math.min(RGB_KEYS_PER_PACKET, this.rgb_configs.length - start);
-            const response = await this.enqueueCommand(PacketCode.Get, PacketData.RgbConfig, this.encodeRgbItems(start, count, false));
-            this.packet_process_rgb_config(response);
-        }
-    }
-
-    async write_keymap(): Promise<void> {
-        for (let layer = 0; layer < this.keymap.length; layer++) {
-            for (let start = 0; start < this.keymap[layer].length; start += KEYMAP_KEYS_PER_PACKET) {
-                const values = this.keymap[layer].slice(start, start + KEYMAP_KEYS_PER_PACKET);
-                await this.send_keymap_packet(layer, start, values.length, values);
-            }
-        }
-    }
-
-    async read_keymap(): Promise<void> {
-        for (let layer = 0; layer < this.keymap.length; layer++) {
-            for (let start = 0; start < this.keymap[layer].length; start += KEYMAP_KEYS_PER_PACKET) {
-                const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-                const view = new DataView(body.buffer);
-                body[0] = layer;
-                view.setUint16(1, start, true);
-                body[3] = Math.min(KEYMAP_KEYS_PER_PACKET, this.keymap[layer].length - start);
-                this.packet_process_keymap(await this.enqueueCommand(PacketCode.Get, PacketData.Keymap, body));
-            }
-        }
-    }
-
-    async write_dynamic_keys(): Promise<void> {
-        for (let i = 0; i < this.dynamic_keys.length; i++) await this.send_dynamic_key_packet(i, this.dynamic_keys[i]);
-    }
-
-    async read_dynamic_keys(): Promise<void> {
-        for (let i = 0; i < this.dynamic_keys.length; i++) {
-            const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            new DataView(body.buffer).setUint16(0, i, true);
-            this.packet_process_dynamic_key(await this.enqueueCommand(PacketCode.Get, PacketData.DynamicKey, body));
-        }
-    }
-
-    async read_config_index(): Promise<void> {
-        this.packet_process_profile_index(await this.enqueueCommand(PacketCode.Get, PacketData.ProfileIndex));
-    }
-
-    async write_macros(): Promise<void> {
-        for (let macro = 0; macro < this.macros.length; macro++) {
-            const actions = this.macros[macro] ?? [];
-            for (let start = 0; start < actions.length; start += MACRO_ACTIONS_PER_PACKET) {
-                const count = Math.min(MACRO_ACTIONS_PER_PACKET, actions.length - start);
-                await this.enqueueCommand(PacketCode.Set, PacketData.Macro, this.encodeMacroPage(macro, start, count, true));
-            }
-        }
-    }
-
-    async read_macros(): Promise<void> {
-        const actionCount = this.macros[0]?.length ?? 0;
-        for (let macro = 0; macro < this.macros.length; macro++) {
-            for (let start = 0; start < actionCount; start += MACRO_ACTIONS_PER_PACKET) {
-                const count = Math.min(MACRO_ACTIONS_PER_PACKET, actionCount - start);
-                const request = this.encodeMacroPage(macro, start, count, false);
-                this.packet_process_macro(await this.enqueueCommand(PacketCode.Get, PacketData.Macro, request));
-            }
-        }
+    stop_debug(): void {
+        this.config.debug = false;
+        void this.enqueueCommand(AmpChannel.Debug, DebugOpcode.Unsubscribe)
+            .then(() => { this.debugSubscribed = false; });
     }
 
     async write_config(): Promise<void> {
-        await this.enqueueCommand(PacketCode.Set, PacketData.Config, this.encodeConfig(true));
+        if (this.config.console !== this.consoleSubscribed) {
+            await this.enqueueCommand(
+                AmpChannel.Console,
+                this.config.console ? ConsoleOpcode.Subscribe : ConsoleOpcode.Unsubscribe,
+            );
+            this.consoleSubscribed = this.config.console;
+        }
+        if (this.config.debug !== this.debugSubscribed) {
+            if (this.config.debug) {
+                await this.enqueueCommand(AmpChannel.Debug, DebugOpcode.Subscribe,
+                                          new Uint8Array([0]));
+            } else {
+                await this.enqueueCommand(AmpChannel.Debug, DebugOpcode.Unsubscribe);
+            }
+            this.debugSubscribed = this.config.debug;
+        }
     }
 
-    async read_config(): Promise<void> {
-        this.packet_process_config(await this.enqueueCommand(PacketCode.Get, PacketData.Config, this.encodeConfig(false)));
+    async read_config(): Promise<void> { await this.readConfigObject(); }
+    async write_advanced_keys(): Promise<void> { await this.writeConfigObject(); }
+    async read_advanced_keys(): Promise<void> { await this.readConfigObject(); }
+    async write_rgb_configs(): Promise<void> { await this.writeConfigObject(); }
+    async read_rgb_configs(): Promise<void> { await this.readConfigObject(); }
+    async write_keymap(): Promise<void> { await this.writeConfigObject(); }
+    async read_keymap(): Promise<void> { await this.readConfigObject(); }
+    async write_dynamic_keys(): Promise<void> { await this.writeConfigObject(); }
+    async read_dynamic_keys(): Promise<void> { await this.readConfigObject(); }
+    async write_macros(): Promise<void> { await this.writeConfigObject(); }
+    async read_macros(): Promise<void> { await this.readConfigObject(); }
+    async read_config_index(): Promise<void> { /* HELLO and profile events own this state. */ }
+
+    async send_advanced_key_packet(index: number, advancedKey: IAdvancedKey): Promise<void> {
+        this.advanced_keys[index] = advancedKey;
+        await this.writeConfigObject();
+    }
+
+    async send_keymap_packet(layer: number, start: number, length: number,
+                             keymap: number[]): Promise<void> {
+        this.keymap[layer].splice(start, length, ...keymap.slice(0, length));
+        await this.writeConfigObject();
+    }
+
+    async send_dynamic_key_packet(index: number, dynamicKey: IDynamicKey): Promise<void> {
+        this.dynamic_keys[index] = dynamicKey;
+        await this.writeConfigObject();
+    }
+
+    async send_rgb_base_packet(config: IRGBBaseConfig): Promise<void> {
+        this.rgb_base_config = config;
+        await this.writeConfigObject();
+    }
+
+    async send_rgb_packet(index: number, config: IRGBConfig): Promise<void> {
+        this.rgb_configs[index] = config;
+        await this.writeConfigObject();
     }
 
     get_profile_num(): number { return this.profile_number; }
     get_profile_index(): number { return this.profile_index; }
 
     async set_profile_index(index: number): Promise<void> {
+        const payload = new Uint8Array(2);
+        new DataView(payload.buffer).setUint16(0, index, true);
         this.profileSwitchReloadPending = true;
         try {
-            const body = new Uint8Array(AMP_FRAME_BODY_SIZE);
-            body[0] = index;
-            await this.enqueueCommand(PacketCode.Set, PacketData.ProfileIndex, body, 2000);
-            this.profile_index = index;
+            const response = await this.enqueueCommand(AmpChannel.Config,
+                                                       ConfigOpcode.ActivateProfile,
+                                                       payload, 3000);
+            if (response.length !== 6) throw new Error("Invalid profile activation response");
+            this.profile_index = new DataView(response.buffer, response.byteOffset,
+                                              response.byteLength).getUint16(0, true);
             this.configurationChangeRevision++;
             this.scheduleReload();
         } catch (error) {
@@ -1339,16 +1489,11 @@ export class LibampKeyboardController extends KeyboardController {
 
     async request_version(): Promise<FirmwareVersion | null> {
         try {
-            const response = await this.enqueueCommand(
-                PacketCode.Get,
-                PacketData.Version,
-                new Uint8Array(AMP_FRAME_BODY_SIZE),
-                1000,
-            );
-            this.packet_process_version(response);
+            if (!this.sessionId) return null;
+            await this.hello();
             return this.firmware_version;
         } catch (error) {
-            console.error("Failed to get firmware version", error);
+            console.error("Failed to establish AMP session", error);
             return null;
         }
     }
@@ -1363,27 +1508,27 @@ export class LibampKeyboardController extends KeyboardController {
         const encoded = new TextEncoder().encode(sourceCode);
         const terminated = new Uint8Array(encoded.length + 1);
         terminated.set(encoded);
-        await this._set_large_data(PacketData.ScriptSource, terminated);
+        await this.setObject(ObjectType.ScriptSource, 0, terminated);
     }
 
     async read_script_source(): Promise<void> {
-        const data = await this._get_large_data(PacketData.ScriptSource);
+        const data = await this.getObject(ObjectType.ScriptSource, 0);
         let length = data.length;
-        for (let i = 0; i < data.length; i++) {
-            if (data[i] === 0x00 || data[i] === 0xFF) {
-                length = i;
+        for (let index = 0; index < data.length; index++) {
+            if (data[index] === 0 || data[index] === 0xff) {
+                length = index;
                 break;
             }
         }
-        this.script_source = new TextDecoder().decode(data.subarray(0, length));
+        this.script_source = new TextDecoder().decode(data.slice(0, length));
     }
 
     async write_script_bytecode(bytecode: Uint8Array): Promise<void> {
-        await this._set_large_data(PacketData.ScriptBytecode, bytecode);
+        await this.setObject(ObjectType.ScriptBytecode, 0, bytecode);
     }
 
     async read_script_bytecode(): Promise<void> {
-        this.script_bytecode = await this._get_large_data(PacketData.ScriptBytecode);
+        this.script_bytecode = await this.getObject(ObjectType.ScriptBytecode, 0);
     }
 
     get_script_source(): string { return this.script_source; }
@@ -1392,6 +1537,7 @@ export class LibampKeyboardController extends KeyboardController {
     set_script_bytecode(bytecode: Uint8Array): void { this.script_bytecode = bytecode; }
 
     async emit(event: KeyboardKeyEvent, useKeymap: boolean): Promise<void> {
-        await this.sendEvent(event.event, event.keycode, event.key_id, event.is_virtual, useKeymap);
+        await this.sendEvent(event.event, event.keycode, event.key_id,
+                             event.is_virtual, useKeymap);
     }
 }
