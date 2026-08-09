@@ -30,8 +30,6 @@ const {
 
 // 手动非响应式获取初始配置，避免 watch 开销
 const debugSwitch = ref(false);
-const isPolling = ref(false);
-let pollingRunId = 0;
 
 const debugEvent = defineModel<ekc.KeyboardKeyEvent>("debugEvent",{ 
   default: () => new ekc.KeyboardKeyEvent()
@@ -45,37 +43,14 @@ const props = defineProps<{
     controller: ekc.KeyboardController;
 }>();
 
-async function startRequestLoop() {
-    if (isPolling.value) {
-        return;
-    }
-    const runId = ++pollingRunId;
-    isPolling.value = true;
-    while (isPolling.value && runId === pollingRunId) {
-        try {
-            // 只管发请求，不需要在这里等待返回值处理 UI
-            await props.controller.request_debug();
-        } catch (e) {
-            console.error("Request disrupted:", e);
-            await new Promise(resolve => setTimeout(resolve, 100)); // 错误退避
-        }
-        // 控制请求频率，可根据下位机性能调整
-        await new Promise(resolve => requestAnimationFrame(resolve));
-    }
-}
-
-function stopRequestLoop() {
-    pollingRunId++;
-    isPolling.value = false;
-}
-
 async function handleChange(value: boolean) {
     if (value) {
-        //await props.controller.start_debug();
-        startRequestLoop();
+        // 新协议下 Debug 为订阅 + 异步推流，必须先让固件开启 debug 配置位；
+        // 全键位轮换由控制器内部背靠背循环驱动（request_debug 启动），不依赖 UI 循环。
+        await props.controller.start_debug();
+        await props.controller.request_debug();
     } else {
-        //await props.controller.stop_debug();
-        stopRequestLoop();
+        await props.controller.stop_debug();
     }
 }
 
@@ -185,7 +160,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-    stopRequestLoop();
+    props.controller.stop_debug();
     if (pendingFlushFrame !== null) {
         cancelAnimationFrame(pendingFlushFrame);
         pendingFlushFrame = null;
