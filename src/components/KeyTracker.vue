@@ -137,7 +137,6 @@ function handleMouseEnter() {
   window.addEventListener('mousedown', handleMouseDown);
   window.addEventListener('mouseup', handleMouseUp);
   window.addEventListener('contextmenu', handleContextMenu);
-  window.addEventListener('wheel', handleWheel, { passive: false });
 }
 
 function handleMouseLeave() {
@@ -146,14 +145,13 @@ function handleMouseLeave() {
   window.removeEventListener('mousedown', handleMouseDown);
   window.removeEventListener('mouseup', handleMouseUp);
   window.removeEventListener('contextmenu', handleContextMenu);
-  window.removeEventListener('wheel', handleWheel);
 }
 
 onBeforeUnmount(() => { handleMouseLeave(); });
 </script>
 
 <template>
-  <div @mouseenter="handleMouseEnter" @mouseleave="handleMouseLeave" style="cursor: crosshair;">
+  <div @mouseenter="handleMouseEnter" @mouseleave="handleMouseLeave" @wheel="handleWheel" style="cursor: crosshair;">
     <n-flex vertical :size="12">
         
       <n-flex :size="8" align="center" style="min-height: 34px;">

@@ -33,6 +33,8 @@ interface WorkspaceTab {
   deviceName: string;
   controller: SafeController;
   status?: 'disconnected' | 'connected' | 'ready';
+  // 物理设备是否仍然存在。断开后保留标签页，重连时复用该标签页。
+  devicePresent?: boolean;
   // 新增：标识是否为演示模式
   isDemo?: boolean;
   // 新增：记录该标签页绑定的物理设备索引
@@ -168,6 +170,7 @@ function handleAddTab(deviceName: string, isDemo: boolean = false, physicalIndex
     deviceName, 
     controller: ctrl, 
     status: 'disconnected',
+    devicePresent: !isDemo,
     isDemo,
     physicalIndex
   });
@@ -207,18 +210,28 @@ async function checkHotplug() {
 
       if (currentCount > previousCount) {
         const added = currentCount - previousCount;
-        for (let i = 0; i < added; i++) { 
+        // 优先复用之前因断开而保留的标签页，避免重连后创建重复标签。
+        const disconnectedTabs = tabs.value.filter(t =>
+          t.deviceName === deviceName && !t.isDemo && t.devicePresent === false
+        );
+        const reusedCount = Math.min(added, disconnectedTabs.length);
+        for (let i = 0; i < reusedCount; i++) {
+          disconnectedTabs[i].devicePresent = true;
+          disconnectedTabs[i].physicalIndex = previousCount + i;
+        }
+
+        for (let i = reusedCount; i < added; i++) {
           // 热插拔：传入 isDemo=false，并赋予其专门的 physicalIndex
-          handleAddTab(deviceName, false, previousCount + i); 
+          handleAddTab(deviceName, false, previousCount + i);
         }
       } else if (currentCount < previousCount) {
         const removed = previousCount - currentCount;
-        // 移除设备时，只处理真实的物理标签页，忽略演示标签页
-        const existingTabs = tabs.value.filter(t => t.deviceName === deviceName && !t.isDemo);
-        for (let i = 0; i < removed; i++) {
-          if (existingTabs.length > i) {
-            handleCloseTab(existingTabs[existingTabs.length - 1 - i].id);
-          }
+        // 设备断开时保留标签页，只将其标记为离线并允许用户关闭。
+        const connectedTabs = tabs.value.filter(t =>
+          t.deviceName === deviceName && !t.isDemo && t.devicePresent !== false
+        );
+        for (let i = 0; i < removed && i < connectedTabs.length; i++) {
+          connectedTabs[connectedTabs.length - 1 - i].devicePresent = false;
         }
       }
       lastPhysicalCounts.value[deviceName] = currentCount;
@@ -368,7 +381,8 @@ const activeTab = computed(() => tabs.value.find(t => t.id === currentTab.value)
 
       <div class="workspace-viewport">
         <DeviceWorkspace v-for="tab in tabs" :key="tab.id" v-show="currentTab === tab.id" :device-name="tab.deviceName"
-          :controller="tab.controller" :is-demo="tab.isDemo" @update-status="(s: any) => tab.status = s" />
+          :controller="tab.controller" :is-demo="tab.isDemo" :device-present="tab.devicePresent !== false"
+          @update-status="(s: any) => tab.status = s" />
         <DeviceWorkspace v-if="tabs.length === 0" device-name="" :controller="undefined" />
       </div>
     </div>

@@ -37,6 +37,7 @@ const props = defineProps<{
   deviceName: string;
   controller?: SafeController;
   isDemo?: boolean; 
+  devicePresent?: boolean;
 }>();
 
 const controller = computed(() => props.controller);
@@ -670,7 +671,7 @@ const selectionMode = computed(() => {
 
           <n-button 
             @click="connectCommand" 
-            :disabled="(!isConnected && !controller) || isDemo || savingConfiguration"
+            :disabled="(!isConnected && (!controller || props.devicePresent === false)) || isDemo || savingConfiguration"
             :type="isConnected ? 'error' : 'primary'" 
             :secondary="isConnected"
             style="transition: all 0.3s;"

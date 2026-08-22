@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, inject, type Ref } from 'vue'
-import { useMessage, darkTheme, useOsTheme, NConfigProvider, NSpace, NFlex, NCard, NForm, NFormItem, NSelect, NColorPicker, NInputNumber, NCollapse, NCollapseItem, NButton, NScrollbar } from 'naive-ui'
+import { useMessage, darkTheme, useOsTheme, NConfigProvider, NSpace, NFlex, NCard, NSplit, NForm, NFormItem, NSelect, NColorPicker, NInputNumber, NCollapse, NCollapseItem, NButton, NScrollbar } from 'naive-ui'
 import { createI18n } from 'vue-i18n'
 import { useI18n } from "vue-i18n";
 import * as ekc from 'emi-keyboard-controller';
@@ -195,13 +195,13 @@ function applyRainbowEffect() {
 
 <template>
   <div style="flex: 1; display: flex; height: 100%;">
-    <div style="flex: 1; display: flex; height: 100%;">
-      
-      <n-card style="height: 100%; flex:400px;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('rgb_panel_main_title')">
-        <n-scrollbar>
-          <n-space vertical>
-            <n-form label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-              <n-form-item :label="t('rgb_panel_mode')">
+    <n-split direction="horizontal" :default-size="0.35" style="flex: 1; min-height: 0;">
+      <template #1>
+        <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('rgb_panel_main_title')">
+          <n-scrollbar>
+            <n-space vertical>
+            <n-form class="rgb-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+              <n-form-item class="full-width" :label="t('rgb_panel_mode')">
                 <n-select :options="base_modes" v-model:value="base_mode" />
               </n-form-item>
               <n-form-item :label="t('rgb_panel_color')">
@@ -223,60 +223,132 @@ function applyRainbowEffect() {
                 <n-input-number v-model:value="base_brightness" :placeholder="t('rgb_panel_brightness')" :min="0" :max="255"/>
               </n-form-item>
             </n-form>
+            </n-space>
+          </n-scrollbar>
+        </n-card>
+      </template>
+
+      <template #2>
+        <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;"
+        :title="t('rgb_panel_sub_title')">
+          <n-scrollbar>
+            <div v-if="props.selectedKeys.length === 0" style="flex: 1; display: flex; align-items: center; justify-content: center;">
+              <n-empty :description="t('common_please_select_key')" />
+            </div>
+            <n-space v-else vertical>
+            <n-form class="key-rgb-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+              <div class="key-rgb-controls">
+                <n-form-item :label="t('rgb_panel_mode')">
+                  <n-select
+                    :options="modes"
+                    v-model:value="mode"
+                    :placeholder="mode === null ? t('common_multiple_modes') : t('common_please_select')"
+                  />
+                </n-form-item>
+
+              <n-form-item :label="t('rgb_panel_speed')">
+                <n-input-number
+                  v-model:value="speed"
+                  :placeholder="speed === null ? t('common_multiple_values') : t('rgb_panel_speed')"
+                />
+              </n-form-item>
+
+              <n-collapse>
+                <n-collapse-item :title="t('rgb_panel_rainbow_preset')" class="no-select">
+                  <n-form class="rainbow-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+                    <n-form-item :label="t('rgb_panel_rainbow_direction')">
+                      <n-input-number :placeholder="t('rgb_panel_rainbow_direction')" v-model:value="direction"/>
+                    </n-form-item>
+                    <n-form-item :label="t('rgb_panel_rainbow_density')">
+                      <n-input-number :placeholder="t('rgb_panel_rainbow_density')" v-model:value="density"/>
+                    </n-form-item>
+                    <n-form-item :label="t('rgb_panel_color')">
+                      <n-color-picker v-model:value="rainbow_color" :show-preview="true" :show-alpha="false" />
+                    </n-form-item>
+                  </n-form>
+                  <n-button @click="applyRainbowEffect">{{ t('apply') }}</n-button>
+                </n-collapse-item>
+              </n-collapse>
+            </div>
+
+              <n-form-item class="key-rgb-color" :label="t('rgb_panel_color')">
+                <div class="inline-color-picker">
+                  <n-color-picker v-model:value="color" :show="true" :to="false" :show-preview="true" :show-alpha="false" />
+                </div>
+              </n-form-item>
+            </n-form>
+
           </n-space>
-        </n-scrollbar>
-      </n-card>
-      
-      <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;"
-      :title="t('rgb_panel_sub_title')">
-        <div v-if="props.selectedKeys.length === 0" style="flex: 1; display: flex; align-items: center; justify-content: center;">
-          <n-empty :description="t('common_please_select_key')" />
-        </div>
-        <n-space v-else vertical>
-          <n-form label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-            
-            <n-form-item :label="t('rgb_panel_mode')">
-              <n-select 
-                :options="modes" 
-                v-model:value="mode"
-                :placeholder="mode === null ? t('common_multiple_modes') : t('common_please_select')"
-              />
-            </n-form-item>
-            
-            <n-form-item :label="t('rgb_panel_color')">
-              <n-color-picker v-model:value="color" :show-preview="true" :show-alpha="false" />
-            </n-form-item>
-            
-            <n-form-item :label="t('rgb_panel_speed')">
-              <n-input-number 
-                v-model:value="speed" 
-                :placeholder="speed === null ? t('common_multiple_values') : t('rgb_panel_speed')"
-              />
-            </n-form-item>
-          </n-form>
-          
-          <n-collapse>
-            <n-collapse-item :title="t('rgb_panel_rainbow_preset')" class="no-select">
-              <n-form inline label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-                <n-form-item :label="t('rgb_panel_rainbow_direction')">
-                  <n-input-number :placeholder="t('rgb_panel_rainbow_direction')" v-model:value="direction"/>
-                </n-form-item>
-                <n-form-item :label="t('rgb_panel_rainbow_density')">
-                  <n-input-number :placeholder="t('rgb_panel_rainbow_density')" v-model:value="density"/>
-                </n-form-item>
-                <n-form-item :label="t('rgb_panel_color')">
-                  <n-color-picker v-model:value="rainbow_color" :show-preview="true" :show-alpha="false" style="width: 120px;" />
-                </n-form-item>
-              </n-form>
-              <n-button @click="applyRainbowEffect">{{ t('apply') }}</n-button>
-            </n-collapse-item>
-          </n-collapse>
-          
-        </n-space>
-      </n-card>
-      
-    </div>
+          </n-scrollbar>
+        </n-card>
+      </template>
+    </n-split>
   </div>
 </template>
 
-<style></style>
+<style scoped>
+.rgb-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  row-gap: 0;
+}
+.rgb-form :deep(.n-form-item) { margin-bottom: 0; }
+.rgb-form .full-width { grid-column: 1 / -1; }
+.rgb-form :deep(.n-input-number),
+.rgb-form :deep(.n-select),
+.rgb-form :deep(.n-color-picker) { width: 100%; }
+.key-rgb-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  column-gap: 16px;
+  align-items: stretch;
+}
+.key-rgb-controls {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-self: start;
+}
+.key-rgb-controls :deep(.n-form-item) {
+  margin-bottom: 0;
+}
+.key-rgb-form :deep(.n-select),
+.key-rgb-form :deep(.n-input-number) {
+  width: 100%;
+}
+.key-rgb-color {
+  width: 240px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.rainbow-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 16px;
+  row-gap: 0;
+}
+.rainbow-form :deep(.n-form-item) { margin-bottom: 0; }
+.rainbow-form :deep(.n-input-number),
+.rainbow-form :deep(.n-color-picker) { width: 100%; }
+
+/* NColorPicker 没有公开的内嵌面板模式，将其弹出层放回当前表单流中。 */
+.inline-color-picker {
+  width: 100%;
+}
+.inline-color-picker :deep(.n-color-picker) {
+  display: none;
+}
+.inline-color-picker :deep(.v-binder-follower-container) {
+  position: static;
+  height: auto;
+  pointer-events: auto;
+}
+.inline-color-picker :deep(.v-binder-follower-content) {
+  position: static;
+  transform: none !important;
+}
+.inline-color-picker :deep(.n-color-picker-panel) {
+  margin: 0;
+}
+</style>

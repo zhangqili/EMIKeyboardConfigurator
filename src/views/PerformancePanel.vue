@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, type Ref } from 'vue'
-import { NCard, NForm, NFormItem, NInputNumber, NCollapse, NCollapseItem } from 'naive-ui'
+import { computed, inject, ref, type Ref } from 'vue'
+import { NCard, NButton, NCollapseTransition, NForm, NFormItem, NInputNumber, NScrollbar } from 'naive-ui'
 import { useI18n } from "vue-i18n";
 import * as ekc from 'emi-keyboard-controller';
 
@@ -9,6 +9,8 @@ const { t } = useI18n();
 const props = defineProps({
   selectedKeys: { type: Array as () => number[], required: true }
 });
+
+const advancedOpen = ref(false);
 
 interface KeyboardContext {
   advancedKeys: Ref<ekc.IAdvancedKey[]>;
@@ -84,7 +86,22 @@ function selectMode(nextMode: ekc.KeyMode) {
           class="mode-card"
           :class="{ 'is-active': mode === m.value }"
           content-style="padding: 0; flex: 1; min-height: 0; display: flex; flex-direction: column;"
+          header-style="padding: 14px 12px; border-bottom: 1px solid var(--n-border-color);"
         >
+          <template #header>
+            <span v-if="mode === m.value" class="mode-card-header-title">{{ m.label }}</span>
+          </template>
+          <template #header-extra>
+            <n-button
+              v-if="mode === m.value"
+              size="small"
+              :type="advancedOpen ? 'primary' : 'default'"
+              :aria-pressed="advancedOpen"
+              @click="advancedOpen = !advancedOpen"
+            >
+              {{ t('performance_panel_advanced_options') }}
+            </n-button>
+          </template>
           <button
             type="button"
             class="mode-card-trigger"
@@ -96,9 +113,10 @@ function selectMode(nextMode: ekc.KeyMode) {
 
           <Transition name="mode-card-content">
             <div v-if="mode === m.value" class="mode-card-content" @click.stop>
-              <div v-if="m.value === ekc.KeyMode.KeyDigitalMode" class="digital-mode-copy">
-                {{ t('performance_panel_digital') }}
-              </div>
+              <n-scrollbar class="mode-scrollbar">
+                <div v-if="m.value === ekc.KeyMode.KeyDigitalMode" class="digital-mode-copy">
+                  {{ t('performance_panel_digital') }}
+                </div>
 
               <template v-else>
                 <n-form class="mode-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
@@ -183,19 +201,18 @@ function selectMode(nextMode: ekc.KeyMode) {
                 </n-form-item>
                 </n-form>
 
-                <n-collapse class="advanced-options">
-                  <n-collapse-item :title="t('performance_panel_advanced_options')">
-                    <n-form class="mode-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
-                      <n-form-item :label="t('performance_panel_upper_bound')">
-                        <n-input-number v-model:value="upper_bound" :placeholder="upper_bound === null ? t('common_multiple_values') : t('performance_panel_upper_bound')" />
-                      </n-form-item>
-                      <n-form-item :label="t('performance_panel_lower_bound')">
-                        <n-input-number v-model:value="lower_bound" :placeholder="lower_bound === null ? t('common_multiple_values') : t('performance_panel_lower_bound')" />
-                      </n-form-item>
-                    </n-form>
-                  </n-collapse-item>
-                </n-collapse>
-              </template>
+                <n-collapse-transition :show="advancedOpen">
+                  <n-form class="mode-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
+                    <n-form-item :label="t('performance_panel_upper_bound')">
+                      <n-input-number v-model:value="upper_bound" :placeholder="upper_bound === null ? t('common_multiple_values') : t('performance_panel_upper_bound')" />
+                    </n-form-item>
+                    <n-form-item :label="t('performance_panel_lower_bound')">
+                      <n-input-number v-model:value="lower_bound" :placeholder="lower_bound === null ? t('common_multiple_values') : t('performance_panel_lower_bound')" />
+                    </n-form-item>
+                  </n-form>
+                </n-collapse-transition>
+                </template>
+              </n-scrollbar>
             </div>
           </Transition>
         </n-card>
@@ -245,16 +262,25 @@ function selectMode(nextMode: ekc.KeyMode) {
 .mode-card:not(.is-active) .mode-card-trigger { justify-content: flex-start; flex-direction: column; }
 .mode-card-title { font-weight: 600; white-space: nowrap; }
 .mode-card:not(.is-active) .mode-card-title { writing-mode: vertical-rl; }
-.mode-card.is-active .mode-card-trigger { min-height: auto; border-bottom: 1px solid var(--n-border-color); color: var(--n-text-color); }
-.mode-card-content { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.mode-card.is-active .mode-card-trigger { display: none; }
+.mode-card :deep(.n-card-header__main) { font-size: var(--n-font-size); font-weight: 600; }
+.mode-card-header-title { white-space: nowrap; }
+.mode-card-content { flex: 1; min-height: 0; overflow: hidden; padding: 16px; }
+.mode-scrollbar { height: 100%; }
+.mode-scrollbar :deep(.n-scrollbar-content) {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.mode-scrollbar :deep(.n-scrollbar-content) > * { flex: 0 0 auto; }
 .mode-card-content-enter-active { transition: opacity 0.2s ease 0.12s, transform 0.28s cubic-bezier(0.2, 0, 0, 1) 0.12s; }
 .mode-card-content-leave-active { transition: opacity 0.12s ease, transform 0.16s ease; }
 .mode-card-content-enter-from, .mode-card-content-leave-to { opacity: 0; transform: translateX(12px); }
 .mode-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
 .mode-form :deep(.n-form-item) { margin-bottom: 16px; }
 .mode-form :deep(.n-input-number) { width: 100%; }
-.advanced-options { margin-top: 4px; }
-.digital-mode-copy { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--n-text-color); }
+.digital-mode-copy { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--n-text-color); }
 
 @media (max-width: 760px) {
   .mode-cards { gap: 8px; }

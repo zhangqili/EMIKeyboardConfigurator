@@ -7,6 +7,7 @@ defineProps<{
   isActive: boolean;
   isDragging: boolean;
   closable?: boolean;
+  dimmed?: boolean;
   status?: 'disconnected' | 'connected' | 'ready';
 }>();
 
@@ -21,6 +22,7 @@ defineEmits(['select', 'close', 'dragstart', 'dragend']);
       'is-dragging': isDragging,
       'status-ready': status === 'ready',
       'status-connected': status === 'connected',
+      'is-dimmed': dimmed,
       'no-close': !closable
     }"
     draggable="true"
@@ -35,11 +37,12 @@ defineEmits(['select', 'close', 'dragstart', 'dragend']);
       <component v-if="icon" :is="icon" />
       <span>{{ title }}</span>
 
-      <div 
-        v-if="closable"
-        draggable="true" 
-        @dragstart.prevent.stop 
-        style="pointer-events: auto; display: flex; align-items: center;"
+      <div
+        class="tab-close-slot"
+        :class="{ 'is-visible': closable }"
+        :aria-hidden="!closable"
+        :draggable="closable"
+        @dragstart.prevent.stop
       >
         <n-button circle quaternary :size="'tiny'" @click.stop="$emit('close')" :focusable=false>
           <template #icon>
@@ -76,6 +79,30 @@ defineEmits(['select', 'close', 'dragstart', 'dragend']);
 
 .custom-tab-btn:hover { background-color: rgba(128, 128, 128, 0.1); }
 .custom-tab-btn.is-active { background-color: rgba(128, 128, 128, 0.2); }
+.custom-tab-btn.is-dimmed { opacity: 0.5; }
+
+.tab-close-slot {
+  display: flex;
+  align-items: center;
+  flex: 0 0 0;
+  width: 0;
+  margin-left: -8px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.3s cubic-bezier(0.25, 1, 0.5, 1),
+    flex-basis 0.3s cubic-bezier(0.25, 1, 0.5, 1),
+    margin-left 0.3s cubic-bezier(0.25, 1, 0.5, 1),
+    opacity 0.2s ease;
+}
+
+.tab-close-slot.is-visible {
+  flex-basis: 28px;
+  width: 28px;
+  margin-left: 0;
+  opacity: 1;
+  pointer-events: auto;
+}
 
 .custom-tab-btn.status-connected { color: #f0a020; } 
 /* 选中时才显示浅黄色背景 */
