@@ -1,4 +1,4 @@
-import { DynamicKey, DynamicKeyModTap, DynamicKeyMutex, DynamicKeyStroke4x4, DynamicKeyToggleKey, DynamicKeyType, IDynamicKey, KeyboardController, getEMIPathIdentifier, KeyboardKeycode, IAdvancedKey, IRGBBaseConfig, IRGBConfig, FirmwareVersion, MacroAction, IMacroAction, IFeature, Feature, ScriptLevel, Keycode, KeyboardKeyEvent, KeyboardConfigCode} from "./../../interface";
+import { DynamicKey, DynamicKeyModTap, DynamicKeyMutex, DynamicKeyStroke4x4, DynamicKeyToggleKey, DynamicKeyType, IDynamicKey, KeyboardController, getEMIPathIdentifier, KeyboardKeycode, IAdvancedKey, IRGBBaseConfig, IRGBConfig, FirmwareVersion, MacroAction, IMacroAction, IFeature, Feature, ScriptLevel, Keycode, KeyboardKeyEvent, KeyboardConfigCode, BootloaderFeature} from "./../../interface";
 import semver, { SemVer } from 'semver';
 
 enum PacketCode {
@@ -165,7 +165,7 @@ export class LibampKeyboardController extends KeyboardController {
         advanced_key_flag: true,
         rgb_flag: false,
         polling_rate: 1000,
-        bootloader_flag: false,
+        bootloader: new BootloaderFeature(true),
     };
     script_source : string = "";
     script_bytecode : Uint8Array = new Uint8Array();

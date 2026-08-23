@@ -841,12 +841,24 @@ export enum ScriptLevel {
     JIT = 0x02,
 }
 
+export class BootloaderFeature {
+    enable : boolean = false;
+    download : boolean = false;
+    upload : boolean = false;
+    fetch_from_web :boolean = false;
+
+    constructor(enable : boolean)
+    {
+        this.enable = enable;
+    }
+}
+
 export interface IFeature {
     advanced_key_flag : boolean;
     rgb_flag : boolean;
     script_level : ScriptLevel;
     polling_rate : number;
-    bootloader_flag : boolean;
+    bootloader : BootloaderFeature;
 }
 
 export class Feature implements IFeature {
@@ -854,7 +866,7 @@ export class Feature implements IFeature {
     advanced_key_flag: boolean = false;
     rgb_flag: boolean = false;
     polling_rate: number = 1000;
-    bootloader_flag: boolean = false;
+    bootloader: BootloaderFeature = new BootloaderFeature(false);
 }
 
 

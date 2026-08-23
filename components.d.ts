@@ -26,7 +26,6 @@ declare module 'vue' {
     KleConverter: typeof import('./src/components/KleConverter.vue')['default']
     LayoutSubSelector: typeof import('./src/components/LayoutSubSelector.vue')['default']
     MarkdownRender: typeof import('./src/components/MarkdownRender.vue')['default']
-    NAlert: typeof import('naive-ui')['NAlert']
     NAnchor: typeof import('naive-ui')['NAnchor']
     NAnchorLink: typeof import('naive-ui')['NAnchorLink']
     NBackTop: typeof import('naive-ui')['NBackTop']

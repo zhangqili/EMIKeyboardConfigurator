@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMessage } from 'naive-ui';
-import { WebDfuDevice, type DfuProgress, type USBDevice } from 'emi-keyboard-controller';
+import { BootloaderFeature, WebDfuDevice, type DfuProgress, type USBDevice } from 'emi-keyboard-controller';
 import type * as ekc from 'emi-keyboard-controller';
 import SmoothSpan from '@/components/SmoothSpan.vue';
 
@@ -35,21 +35,34 @@ let connectionTimer: ReturnType<typeof setInterval> | null = null;
 let waitCancelled = false;
 let lastProgressPaintAt = 0;
 
-const supportsBootloader = computed(() => Boolean(props.controller?.get_feature().bootloader_flag));
+const bootloaderFeature = computed(() => props.controller?.get_feature().bootloader ?? new BootloaderFeature(false));
+const supportsBootloader = computed(() => bootloaderFeature.value.enable);
+const externalProgrammerOnly = computed(() =>
+  bootloaderFeature.value.enable &&
+  !bootloaderFeature.value.download &&
+  !bootloaderFeature.value.upload &&
+  !bootloaderFeature.value.fetch_from_web,
+);
 const webUsbSupported = computed(() => typeof navigator !== 'undefined' && Boolean(navigator.usb));
 const isBusy = computed(() => ['waiting', 'connecting', 'uploading', 'downloading'].includes(state.value));
 const isDfuConnected = computed(() => dfuDevice.value !== null && ['ready', 'uploading', 'downloading', 'success', 'error'].includes(state.value));
 const canDownload = computed(() => Boolean(
-  dfuDevice.value?.capabilities.canDownload && firmwareData.value && ['ready', 'success'].includes(state.value),
+  bootloaderFeature.value.download &&
+  dfuDevice.value?.capabilities.canDownload &&
+  firmwareData.value &&
+  ['ready', 'success'].includes(state.value),
 ));
 const canUpload = computed(() => Boolean(
-  dfuDevice.value?.capabilities.canUpload && ['ready', 'success'].includes(state.value),
+  bootloaderFeature.value.upload &&
+  dfuDevice.value?.capabilities.canUpload &&
+  ['ready', 'success'].includes(state.value),
 ));
 const displayPercentage = computed(() => {
   const percentage = progress.value?.percentage ?? 0;
   return Number(percentage.toFixed(1));
 });
 const headerMessage = computed(() => {
+  if (externalProgrammerOnly.value) return t('firmware_panel_external_programmer_hint');
   if (state.value === 'unsupported') {
     return webUsbSupported.value ? t('firmware_panel_unsupported_content') : t('firmware_panel_webusb_unsupported');
   }
@@ -180,14 +193,19 @@ async function enterBootloader(): Promise<void> {
     state.value = 'unsupported';
     return;
   }
-  if (!webUsbSupported.value) {
-    state.value = 'unsupported';
-    statusMessage.value = t('firmware_panel_webusb_unsupported');
-    return;
-  }
   try {
     pendingAction.value = 'enter';
     props.controller.enter_bootloader();
+    if (externalProgrammerOnly.value) {
+      pendingAction.value = null;
+      statusMessage.value = t('firmware_panel_external_programmer_hint');
+      return;
+    }
+    if (!webUsbSupported.value) {
+      state.value = 'unsupported';
+      statusMessage.value = t('firmware_panel_webusb_unsupported');
+      return;
+    }
     await waitForBootloader();
   } catch (error) {
     setError(error);
@@ -333,6 +351,11 @@ onMounted(async () => {
     state.value = 'unsupported';
     return;
   }
+  if (externalProgrammerOnly.value) {
+    state.value = 'runtime';
+    statusMessage.value = t('firmware_panel_external_programmer_hint');
+    return;
+  }
   if (!webUsbSupported.value) {
     state.value = 'unsupported';
     statusMessage.value = t('firmware_panel_webusb_unsupported');
@@ -375,7 +398,7 @@ onBeforeUnmount(() => {
         >
           {{ headerMessage }}
           <n-button
-            v-if="!isDfuConnected"
+            v-if="!isDfuConnected && !externalProgrammerOnly"
             type="primary"
             class="firmware-authorize"
             :disabled="!supportsBootloader || !webUsbSupported || ['uploading', 'downloading'].includes(state) || pendingAction === 'authorize'"
@@ -388,8 +411,9 @@ onBeforeUnmount(() => {
       </n-flex>
     </template>
 
-    <n-flex :wrap="false" align="center">
+    <n-flex v-if="!externalProgrammerOnly" :wrap="false" align="center">
       <n-popconfirm
+        v-if="bootloaderFeature.download"
         :positive-text="t('confirm')"
         :negative-text="t('cancel')"
         @positive-click="programFirmware"
@@ -401,14 +425,17 @@ onBeforeUnmount(() => {
         </template>
         {{ t('firmware_panel_program_confirm_content') }}
       </n-popconfirm>
-      <n-button :disabled="!canUpload" :loading="state === 'uploading'" @click="backupFirmware">
+      <n-button v-if="bootloaderFeature.upload" :disabled="!canUpload" :loading="state === 'uploading'" @click="backupFirmware">
         {{ t('firmware_panel_upload') }}
       </n-button>
 
       <n-card size="small" :content-style="{ padding: '3px' }">
         <n-flex align="center" :wrap="false">
-          <n-button secondary size="small" @click="chooseFirmware">
+          <n-button v-if="bootloaderFeature.download" secondary size="small" @click="chooseFirmware">
             {{ t('firmware_panel_select_local_firmware') }}
+          </n-button>
+          <n-button v-if="bootloaderFeature.fetch_from_web" secondary size="small" disabled>
+            {{ t('firmware_panel_download_firmware_from_remote') }}
           </n-button>
           <n-button
             v-if="state === 'selecting'"
@@ -435,6 +462,7 @@ onBeforeUnmount(() => {
     </n-flex>
 
     <n-progress
+      v-if="!externalProgrammerOnly"
       :key="progressVersion"
       type="line"
       :percentage="displayPercentage"
@@ -445,7 +473,7 @@ onBeforeUnmount(() => {
       {{ formatBytes(progress.transferred) }} / {{ progress.total ? formatBytes(progress.total) : '?' }}
       <span v-if="progress.percentage !== null">({{ progress.percentage.toFixed(1) }}%)</span>
     </div>
-    <div v-if="firmwareHash" class="hash">SHA-256: {{ firmwareHash }}</div>
+    <div v-if="!externalProgrammerOnly && firmwareHash" class="hash">SHA-256: {{ firmwareHash }}</div>
   </n-card>
 </template>
 

@@ -20,6 +20,7 @@
     "main_tabs_console": "控制台",
     "main_tabs_settings": "设置",
     "main_tabs_about": "关于",
+    "main_firmware": "固件",
 
     "console_panel_auto_scroll": "自动滚动",
     "console_panel_pause": "暂停",
@@ -298,6 +299,7 @@
     "firmware_panel_waiting_bootloader": "正在等待键盘 Bootloader 出现",
     "firmware_panel_waiting_hint": "键盘可能会暂时断开，然后以 USB DFU 设备重新出现。",
     "firmware_panel_first_authorization_hint": "首次连接 Bootloader 需要授权连接 USB 设备。",
+    "firmware_panel_external_programmer_hint": "进入 Bootloader 后，请使用其他软件烧录固件。",
     "firmware_panel_authorize": "授权 Bootloader",
     "firmware_panel_multiple_devices": "发现多个 Bootloader 设备，请选择一个继续。",
     "firmware_panel_connect": "连接",

@@ -579,7 +579,9 @@ const menuOptions = computed(() => {
   }
   opts.push({ label: t('main_tabs_console'), key: 'ConsolePanel' });
   opts.push({ label: t('main_tabs_settings'), key: 'SettingsPanel' });
-  opts.push({ label: t('main_firmware'), key: 'FirmwarePanel' });
+  if (f.bootloader.enable) {
+    opts.push({ label: t('main_firmware'), key: 'FirmwarePanel' });
+  }
   opts.push({ label: t('main_tabs_about'), key: 'AboutPanel' });
   return opts;
 });

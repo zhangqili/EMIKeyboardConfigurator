@@ -20,6 +20,7 @@
     "main_tabs_console": "Console",
     "main_tabs_settings": "Settings",
     "main_tabs_about": "About",
+    "main_firmware": "Firmware",
 
     "console_panel_auto_scroll": "Auto scroll",
     "console_panel_pause": "Pause",
@@ -232,6 +233,7 @@
     "firmware_panel_waiting_bootloader": "Waiting for the keyboard Bootloader to appear",
     "firmware_panel_waiting_hint": "The keyboard may disconnect and reconnect as a USB DFU device.",
     "firmware_panel_first_authorization_hint": "The first Bootloader connection requires authorization to connect the USB device.",
+    "firmware_panel_external_programmer_hint": "After entering Bootloader, use another tool to program the firmware.",
     "firmware_panel_authorize": "Authorize Bootloader",
     "firmware_panel_multiple_devices": "Multiple Bootloader devices were found. Select one to continue.",
     "firmware_panel_connect": "Connect",
