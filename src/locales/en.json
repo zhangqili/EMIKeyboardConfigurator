@@ -253,6 +253,7 @@
     "firmware_panel_program_success": "Firmware programmed successfully.",
     "firmware_panel_backup_success": "Firmware backup downloaded successfully.",
     "firmware_panel_operation_failed": "Firmware operation failed",
+    "firmware_panel_device_disconnected": "The Bootloader device was disconnected.",
     "firmware_panel_unknown_error": "Unknown DFU error",
 
     "dynamic_key_panel_main_title" : "Create a new dynamic key",

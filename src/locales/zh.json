@@ -319,6 +319,7 @@
     "firmware_panel_program_success": "固件刷写成功。",
     "firmware_panel_backup_success": "固件备份已成功下载。",
     "firmware_panel_operation_failed": "固件操作失败",
+    "firmware_panel_device_disconnected": "Bootloader 设备已断开连接。",
     "firmware_panel_unknown_error": "未知 DFU 错误",
 
     "keyboard_render_tool_marquee": "框选工具",

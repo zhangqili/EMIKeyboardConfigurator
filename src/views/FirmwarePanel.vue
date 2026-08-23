@@ -132,6 +132,20 @@ function refreshRuntimeConnection(): void {
   runtimeConnected.value = Boolean(props.controller?.get_connection_state());
 }
 
+const handleUsbDisconnect: EventListener = (event) => {
+  const disconnectedDevice = (event as Event & { device?: USBDevice }).device;
+  if (!disconnectedDevice || disconnectedDevice !== dfuDevice.value?.device) return;
+
+  const session = dfuDevice.value;
+  dfuDevice.value = null;
+  bootloaderDevices.value = [];
+  pendingAction.value = null;
+  errorMessage.value = t('firmware_panel_device_disconnected');
+  statusMessage.value = '';
+  state.value = 'error';
+  void session.close();
+};
+
 async function connectDevice(device: USBDevice): Promise<void> {
   state.value = 'connecting';
   clearOperationMessage();
@@ -361,6 +375,7 @@ onMounted(async () => {
     statusMessage.value = t('firmware_panel_webusb_unsupported');
     return;
   }
+  navigator.usb?.addEventListener('disconnect', handleUsbDisconnect);
   try {
     await discoverAuthorizedDevice();
     if (state.value === 'runtime' && runtimeConnected.value) statusMessage.value = t('firmware_panel_runtime_ready');
@@ -371,6 +386,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   cancelWaiting();
+  navigator.usb?.removeEventListener('disconnect', handleUsbDisconnect);
   if (connectionTimer) {
     clearInterval(connectionTimer);
     connectionTimer = null;
@@ -480,11 +496,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .firmware-panel { height: 100%; min-height: 0; }
 .firmware-summary { min-width: 0; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.header-hint { min-width: 0; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--n-info-color); font-size: 13px; }
+.header-hint { flex: 1 1 auto; min-width: 0; max-width: none; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; color: var(--n-info-color); font-size: 13px; line-height: 1.4; }
 .header-hint.warning { color: var(--n-warning-color); }
 .header-hint.error { color: var(--n-error-color); }
 .firmware-authorize { margin-left: 8px; vertical-align: baseline; }
-.header-error { margin-left: 8px; }
+.header-error { display: inline-block; margin-left: 8px; }
 .progress-meta, .hash { color: var(--n-text-color-3); font-size: 13px; }
 .hash { word-break: break-all; font-family: monospace; }
 </style>

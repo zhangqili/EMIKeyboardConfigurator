@@ -748,7 +748,7 @@ const selectionMode = computed(() => {
     </n-layout-header>
 
     <n-layout v-if="controller" has-sider class="main-body">
-      <n-layout-sider bordered :width="lang === 'zh' ? 200 : 200" style="flex-shrink: 0;" content-style="display: flex; flex-direction: column; height: 100%; transition: width 0.3s ease;">
+      <n-layout-sider class="device-sidebar" bordered :width="lang === 'zh' ? 200 : 200" style="flex-shrink: 0;" content-style="display: flex; flex-direction: column; height: 100%; transition: width 0.3s ease;">
         <div style="flex-shrink: 0; padding: 8px;">
           <n-select v-if="files.length > 1"
             style="font-size: 14px;
@@ -955,6 +955,12 @@ const selectionMode = computed(() => {
   flex: 1; /* 撑满剩下的所有纵向空间，这解决了菜单栏填充问题 */
   min-height: 0; /* 配合 flex:1 锁死高度溢出，这解决了原生滚动条问题 */
   background: transparent;
+}
+.device-sidebar {
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
 }
 :deep(.n-layout-scroll-container) {
   display: flex;
