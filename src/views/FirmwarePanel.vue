@@ -17,6 +17,7 @@ const { t } = useI18n();
 const message = useMessage();
 
 const state = ref<PanelState>('runtime');
+const showProgramConfirm = ref(false);
 const runtimeConnected = ref(false);
 const pendingAction = ref<'enter' | 'authorize' | null>(null);
 const errorMessage = ref('');
@@ -60,6 +61,12 @@ const canUpload = computed(() => Boolean(
 const displayPercentage = computed(() => {
   const percentage = progress.value?.percentage ?? 0;
   return Number(percentage.toFixed(1));
+});
+const currentOperation = computed(() => {
+  if (!progress.value) return '';
+  if (progress.value.operation === 'upload') return t('firmware_panel_operation_upload');
+  if (progress.value.phase === 'erase') return t('firmware_panel_operation_erase');
+  return t('firmware_panel_operation_download');
 });
 const headerMessage = computed(() => {
   if (externalProgrammerOnly.value) return t('firmware_panel_external_programmer_hint');
@@ -135,6 +142,10 @@ function refreshRuntimeConnection(): void {
 const handleUsbDisconnect: EventListener = (event) => {
   const disconnectedDevice = (event as Event & { device?: USBDevice }).device;
   if (!disconnectedDevice || disconnectedDevice !== dfuDevice.value?.device) return;
+
+  // DFUSe/STM32/AT32 bootloaders may reset and disappear immediately after
+  // manifest. That disconnect is the successful end of the flash operation.
+  if (state.value === 'downloading' && progress.value?.phase === 'manifest') return;
 
   const session = dfuDevice.value;
   dfuDevice.value = null;
@@ -325,6 +336,12 @@ async function programFirmware(): Promise<void> {
   }
 }
 
+function confirmProgramFirmware(): true {
+  showProgramConfirm.value = false;
+  void programFirmware();
+  return true;
+}
+
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -401,7 +418,7 @@ onBeforeUnmount(() => {
       <n-flex align="center" :wrap="false" :size="12">
         <n-button
           type="primary"
-          :loading="isBusy"
+          :loading="state === 'waiting' || state === 'connecting'"
           :disabled="isDfuConnected || !runtimeConnected || !supportsBootloader || isBusy"
           @click="enterBootloader"
         >
@@ -430,18 +447,19 @@ onBeforeUnmount(() => {
     <n-flex v-if="!externalProgrammerOnly" :wrap="false" align="center">
       <n-popconfirm
         v-if="bootloaderFeature.download"
+        v-model:show="showProgramConfirm"
         :positive-text="t('confirm')"
         :negative-text="t('cancel')"
-        @positive-click="programFirmware"
+        @positive-click="confirmProgramFirmware"
       >
         <template #trigger>
-          <n-button :disabled="!canDownload" :loading="state === 'downloading'">
+          <n-button :disabled="!canDownload">
             {{ t('firmware_panel_download') }}
           </n-button>
         </template>
         {{ t('firmware_panel_program_confirm_content') }}
       </n-popconfirm>
-      <n-button v-if="bootloaderFeature.upload" :disabled="!canUpload" :loading="state === 'uploading'" @click="backupFirmware">
+      <n-button v-if="bootloaderFeature.upload" :disabled="!canUpload" @click="backupFirmware">
         {{ t('firmware_panel_upload') }}
       </n-button>
 
@@ -483,11 +501,16 @@ onBeforeUnmount(() => {
       type="line"
       :percentage="displayPercentage"
       :status="state === 'error' ? 'error' : state === 'success' ? 'success' : 'default'"
-      :processing="isBusy"
+      :show-indicator="false"
+      :border-radius="0"
+      :fill-border-radius="0"
     />
-    <div v-if="progress" class="progress-meta">
-      {{ formatBytes(progress.transferred) }} / {{ progress.total ? formatBytes(progress.total) : '?' }}
-      <span v-if="progress.percentage !== null">({{ progress.percentage.toFixed(1) }}%)</span>
+    <div v-if="!externalProgrammerOnly && (currentOperation || progress)" class="progress-info">
+      <span v-if="currentOperation" class="progress-operation">{{ currentOperation }}</span>
+      <span v-if="progress" class="progress-meta">
+        {{ formatBytes(progress.transferred) }} / {{ progress.total ? formatBytes(progress.total) : '?' }}
+        <span v-if="progress.percentage !== null">({{ progress.percentage.toFixed(1) }}%)</span>
+      </span>
     </div>
     <div v-if="!externalProgrammerOnly && firmwareHash" class="hash">SHA-256: {{ firmwareHash }}</div>
   </n-card>
@@ -501,6 +524,8 @@ onBeforeUnmount(() => {
 .header-hint.error { color: var(--n-error-color); }
 .firmware-authorize { margin-left: 8px; vertical-align: baseline; }
 .header-error { display: inline-block; margin-left: 8px; }
+.progress-info { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .progress-meta, .hash { color: var(--n-text-color-3); font-size: 13px; }
+.progress-operation { color: var(--n-text-color-2); font-size: 13px; }
 .hash { word-break: break-all; font-family: monospace; }
 </style>

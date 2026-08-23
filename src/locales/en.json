@@ -253,6 +253,9 @@
     "firmware_panel_program_success": "Firmware programmed successfully.",
     "firmware_panel_backup_success": "Firmware backup downloaded successfully.",
     "firmware_panel_operation_failed": "Firmware operation failed",
+    "firmware_panel_operation_erase": "Erasing Flash",
+    "firmware_panel_operation_download": "Writing firmware",
+    "firmware_panel_operation_upload": "Backing up firmware",
     "firmware_panel_device_disconnected": "The Bootloader device was disconnected.",
     "firmware_panel_unknown_error": "Unknown DFU error",
 

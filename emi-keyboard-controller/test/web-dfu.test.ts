@@ -5,6 +5,7 @@ import {
   WebDfuDevice,
   detectUSBDevice,
   findDfuInterfaces,
+  parseMemoryDescriptor,
 } from '../src/dfu/web-dfu';
 import type {
   USBAlternateInterface,
@@ -14,6 +15,9 @@ import type {
   USBInterface,
 } from '../src/dfu/webusb-types';
 import { OholeoKeyboardV2Controller } from '../src/controllers/oholeo_keyboard_v2_controller/controller';
+import { OholeoKeyboardController } from '../src/controllers/oholeo_keyboard_controller/controller';
+import { Zellia60Controller } from '../src/controllers/zellia_60_controller/controller';
+import { ZelliaStarlightController } from '../src/controllers/zellia_starlight_controller/controller';
 
 function makeDfuDevice(overrides: Record<string, unknown> = {}): USBDevice {
   const configurationBytes = new Uint8Array(27);
@@ -111,12 +115,41 @@ describe('WebUSB DFU', () => {
     await expect(detectUSBDevice({ vendorId: 0x0d00, productId: 0x0720 }, true)).resolves.toEqual([dfuDevice]);
   });
 
+  it('parses STM32 and AT32 DfuSe memory descriptors', () => {
+    const memory = parseMemoryDescriptor('@Internal Flash /0x08000000/04*016Kg,01*064Kg,01*128Kg');
+
+    expect(memory?.name).toBe('Internal Flash');
+    expect(memory?.segments).toEqual([
+      { start: 0x08000000, end: 0x08010000, sectorSize: 0x4000, readable: true, erasable: true, writable: true },
+      { start: 0x08010000, end: 0x08020000, sectorSize: 0x10000, readable: true, erasable: true, writable: true },
+      { start: 0x08020000, end: 0x08040000, sectorSize: 0x20000, readable: true, erasable: true, writable: true },
+    ]);
+  });
+
+  it('uses the built-in DFU filters for STM32 and AT32 controllers', async () => {
+    const stm32Device = makeDfuDevice({ vendorId: 0x0483, productId: 0xDF11 });
+    installUsb([stm32Device]);
+    const oholeo = new OholeoKeyboardController();
+    expect(oholeo.get_feature().bootloader.download).toBe(true);
+    expect(oholeo.get_feature().bootloader.upload).toBe(true);
+    await expect(oholeo.detect_bootloader(true)).resolves.toEqual([stm32Device]);
+
+    const at32Device = makeDfuDevice({ vendorId: 0x2E3C, productId: 0xDF11 });
+    installUsb([at32Device]);
+    const zellia60 = new Zellia60Controller();
+    const starlight = new ZelliaStarlightController();
+    expect(zellia60.get_feature().bootloader.enable).toBe(true);
+    expect(starlight.get_feature().bootloader.enable).toBe(true);
+    await expect(zellia60.detect_bootloader(true)).resolves.toEqual([at32Device]);
+    await expect(starlight.detect_bootloader(true)).resolves.toEqual([at32Device]);
+  });
+
   it('uses the Oholeo V2 Bootloader filter through IKeyboardController', async () => {
     const device = makeDfuDevice();
     installUsb([device]);
     const controller = new OholeoKeyboardV2Controller();
 
-    expect(controller.get_feature().bootloader_flag).toBe(true);
+    expect(controller.get_feature().bootloader.enable).toBe(true);
     await expect(controller.detect_bootloader(true)).resolves.toEqual([device]);
   });
 
