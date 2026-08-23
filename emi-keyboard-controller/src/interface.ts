@@ -1,4 +1,7 @@
 
+import { detectUSBDevice, type DfuUsbFilter } from './dfu/web-dfu';
+import type { USBDevice } from './dfu/webusb-types';
+
 export type DeviceInfo = {
   vendorId: number;
   productId: number;
@@ -843,6 +846,7 @@ export interface IFeature {
     rgb_flag : boolean;
     script_level : ScriptLevel;
     polling_rate : number;
+    bootloader_flag : boolean;
 }
 
 export class Feature implements IFeature {
@@ -850,6 +854,7 @@ export class Feature implements IFeature {
     advanced_key_flag: boolean = false;
     rgb_flag: boolean = false;
     polling_rate: number = 1000;
+    bootloader_flag: boolean = false;
 }
 
 
@@ -914,6 +919,7 @@ export class RGBBaseConfig implements IRGBBaseConfig {
 
 export interface IKeyboardController{
     detect(silent: boolean): Promise<HIDDevice[]>;
+    detect_bootloader(silent: boolean): Promise<USBDevice[]>;
     write(buf: Uint8Array) : number;
     read(buf: Uint8Array) : number ;
     read_timeout( buf: Uint8Array, timeout: number) : number;
@@ -993,6 +999,14 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
     }
     calibrate(): void {
         
+    }
+    protected get_bootloader_filter(): DfuUsbFilter | undefined {
+        return undefined;
+    }
+    async detect_bootloader(silent: boolean = false): Promise<USBDevice[]> {
+        const filter = this.get_bootloader_filter();
+        if (!filter) return [];
+        return detectUSBDevice(filter, silent);
     }
     enter_bootloader(): void {
         

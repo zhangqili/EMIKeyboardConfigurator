@@ -165,6 +165,7 @@ export class LibampKeyboardController extends KeyboardController {
         advanced_key_flag: true,
         rgb_flag: false,
         polling_rate: 1000,
+        bootloader_flag: false,
     };
     script_source : string = "";
     script_bytecode : Uint8Array = new Uint8Array();

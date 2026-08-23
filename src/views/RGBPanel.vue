@@ -197,7 +197,7 @@ function applyRainbowEffect() {
   <div style="flex: 1; display: flex; height: 100%;">
     <n-split direction="horizontal" :default-size="0.35" style="flex: 1; min-height: 0;">
       <template #1>
-        <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('rgb_panel_main_title')">
+        <n-card style="height: 100%;" :content-scrollable="true" :title="t('rgb_panel_main_title')">
           <n-scrollbar>
             <n-space vertical>
             <n-form class="rgb-form" label-placement="top" label-width="auto" require-mark-placement="right-hanging">
@@ -229,7 +229,7 @@ function applyRainbowEffect() {
       </template>
 
       <template #2>
-        <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;"
+        <n-card style="height: 100%;" :content-scrollable="true" 
         :title="t('rgb_panel_sub_title')">
           <n-scrollbar>
             <div v-if="props.selectedKeys.length === 0" style="flex: 1; display: flex; align-items: center; justify-content: center;">

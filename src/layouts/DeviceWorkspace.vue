@@ -20,6 +20,7 @@ import ScriptPanel from "@/views/ScriptPanel.vue";
 import MacroPanel from "@/views/MacroPanel.vue";
 import OscilloscopePanel from "@/views/OscilloscopePanel.vue";
 import ConsolePanel from "@/views/ConsolePanel.vue";
+import FirmwarePanel from "@/views/FirmwarePanel.vue";
 import KeyboardRender from "@/components/KeyboardRender.vue";
 import cloneDeep from "lodash/cloneDeep";
 import { setI18nLanguage } from "@/locales/i18n";
@@ -578,6 +579,7 @@ const menuOptions = computed(() => {
   }
   opts.push({ label: t('main_tabs_console'), key: 'ConsolePanel' });
   opts.push({ label: t('main_tabs_settings'), key: 'SettingsPanel' });
+  opts.push({ label: t('main_firmware'), key: 'FirmwarePanel' });
   opts.push({ label: t('main_tabs_about'), key: 'AboutPanel' });
   return opts;
 });
@@ -616,6 +618,7 @@ const currentPanel = computed(() => {
     case 'ConsolePanel': return ConsolePanel;
     case 'MacroPanel': return MacroPanel;
     case 'ScriptPanel': return ScriptPanel;
+    case 'FirmwarePanel': return FirmwarePanel;
     case 'AboutPanel': return AboutPanel;
     default: return null;
   }
