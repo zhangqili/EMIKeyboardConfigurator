@@ -13,6 +13,8 @@ interface UIMacroRow extends ekc.MacroAction {
   uuid: number;
 }
 
+type DelayAnchor = 'start' | 'first' | 'last';
+
 const props = withDefaults(defineProps<{
     pollingRate?: number;
 }>(), {
@@ -135,6 +137,59 @@ const maxValidDelay = computed(() => {
   const valid = currentRows.value.filter(r => r.event.keycode !== 0);
   return valid.length > 0 ? Math.max(...valid.map(r => r.delay)) : 0;
 });
+
+const validActionCount = computed(() => (
+  currentRows.value.filter(row => row.event.keycode !== 0).length
+));
+
+const chronologicalRows = computed(() => (
+  currentRows.value
+    .filter(row => row.event.keycode !== 0)
+    .slice()
+    .sort((a, b) => {
+      const delayDiff = a.delay - b.delay;
+      return delayDiff !== 0 ? delayDiff : a.uuid - b.uuid;
+    })
+));
+
+const firstEventDelay = computed(() => chronologicalRows.value[0]?.delay ?? 0);
+const lastEventDelay = computed(() => (
+  chronologicalRows.value[chronologicalRows.value.length - 1]?.delay ?? 0
+));
+
+const delayAnchorOptions = computed(() => [
+  { label: t('macro_panel_delay_from_start'), value: 'start' as DelayAnchor },
+  { label: t('macro_panel_delay_from_first'), value: 'first' as DelayAnchor },
+  { label: t('macro_panel_delay_from_last'), value: 'last' as DelayAnchor },
+]);
+
+const addActionDelayAnchor = ref<DelayAnchor>('last');
+const addActionDelay = ref(0);
+const addActionDuration = ref(100);
+const addActionIsVirtual = ref(true);
+const addActionKeyId = ref(0);
+const addActionKeycode = ref(0);
+
+const addActionAnchorDelay = computed(() => {
+  switch (addActionDelayAnchor.value) {
+    case 'first': return firstEventDelay.value;
+    case 'last': return lastEventDelay.value;
+    case 'start':
+    default: return 0;
+  }
+});
+
+const addActionPressDelay = computed(() => (
+  addActionAnchorDelay.value + Math.max(0, Number(addActionDelay.value) || 0)
+));
+
+const addActionReleaseDelay = computed(() => (
+  addActionPressDelay.value + Math.max(0, Number(addActionDuration.value) || 0)
+));
+
+const canAddAction = computed(() => (
+  validActionCount.value + 2 <= MAX_MACRO_LENGTH - 1
+));
 onMounted(() => { syncFromStore(); });
 watch(currentMacroIndex, (newIndex) => {
   if (!localMacroStore.value[newIndex]) {
@@ -199,7 +254,7 @@ const displayData = computed(() => {
 });
 
 // 【核心新增】判断列表是否已满
-const isListFull = computed(() => currentRows.value.length >= MAX_MACRO_LENGTH);
+const isListFull = computed(() => validActionCount.value >= MAX_MACRO_LENGTH - 1);
 
 const inputRefs = ref<Record<number, any>>({});
 const setInputRef = (el: any, uuid: number) => { if (el) inputRefs.value[uuid] = el; };
@@ -244,6 +299,45 @@ function handleKeycodeUpdate(row: UIMacroRow, newValue: number) {
   } else {
     row.event.keycode = newValue;
   }
+}
+
+function handleAddAction() {
+  if (!canAddAction.value) {
+    message.warning(t('macro_panel_add_action_limit'));
+    return;
+  }
+
+  if (addActionKeycode.value === 0) {
+    message.warning(t('macro_panel_binding_required'));
+    return;
+  }
+
+  const placeholderIndex = currentRows.value.findIndex(row => row.event.keycode === 0);
+  if (placeholderIndex === -1) {
+    message.warning(t('macro_panel_limit_reached'));
+    return;
+  }
+
+  const keyId = addActionIsVirtual.value
+    ? 0
+    : Math.max(0, Number(addActionKeyId.value) || 0);
+  const createAction = (delay: number, event: 1 | 3): UIMacroRow => ({
+    uuid: Date.now() + Math.random(),
+    delay,
+    event: {
+      keycode: addActionKeycode.value,
+      event,
+      is_virtual: addActionIsVirtual.value,
+      key_id: keyId,
+    },
+  });
+
+  currentRows.value.splice(
+    placeholderIndex,
+    0,
+    createAction(addActionPressDelay.value, 3),
+    createAction(addActionReleaseDelay.value, 1),
+  );
 }
 
 function handleClear() {
@@ -428,7 +522,7 @@ onBeforeUnmount(() => {
             <div class="toolbar-selection">
               <n-select v-model:value="currentMacroIndex" :options="macroOptions" size="small" class="macro-selector" />
               <span class="macro-count">
-                {{ currentRows.length - (currentRows[currentRows.length-1]?.event.keycode === 0 ? 1 : 0) }} / {{ MAX_MACRO_LENGTH - 1 }}
+                {{ validActionCount }} / {{ MAX_MACRO_LENGTH - 1 }}
               </span>
             </div>
             <div class="toolbar-actions">
@@ -468,6 +562,87 @@ onBeforeUnmount(() => {
               {{ t('macro_panel_recorder_events') }}
             </div>
           </aside>
+
+          <n-card
+            class="macro-add-card"
+            :bordered="true"
+            content-style="flex: 1; min-height: 0; padding: 16px; display: flex; flex-direction: column; overflow: hidden;"
+            role="region"
+            :aria-label="t('macro_panel_add_action')"
+          >
+            <template #header>
+              <div class="add-card-header">
+                <strong>{{ t('macro_panel_add_action') }}</strong>
+              </div>
+            </template>
+            <template #header-extra>
+              <n-button
+                size="small"
+                type="primary"
+                :disabled="!canAddAction || addActionKeycode === 0"
+                @click="handleAddAction"
+              >
+                {{ t('macro_panel_add') }}
+              </n-button>
+            </template>
+
+            <div class="macro-add-form">
+              <div class="add-action-fields">
+                <div class="add-action-field delay-field">
+                  <span class="add-action-label">{{ t('macro_panel_delay_anchor') }}</span>
+                  <div class="delay-controls">
+                    <n-select
+                      v-model:value="addActionDelayAnchor"
+                      :options="delayAnchorOptions"
+                      :aria-label="t('macro_panel_delay_anchor')"
+                      size="small"
+                    />
+                    <n-input-number
+                      v-model:value="addActionDelay"
+                      :min="0"
+                      :step="50"
+                      :aria-label="t('macro_panel_delay')"
+                      size="small"
+                    />
+                  </div>
+                </div>
+
+                <div class="add-action-field">
+                  <span class="add-action-label">{{ t('macro_panel_duration') }}</span>
+                  <n-input-number
+                    v-model:value="addActionDuration"
+                    :min="0"
+                    :step="50"
+                    :aria-label="t('macro_panel_duration')"
+                    size="small"
+                  />
+                </div>
+
+                <div class="add-action-field">
+                  <span class="add-action-label">{{ t('macro_panel_is_virtual') }}</span>
+                  <n-checkbox v-model:checked="addActionIsVirtual" :aria-label="t('macro_panel_is_virtual')" />
+                </div>
+
+                <div class="add-action-field">
+                  <span class="add-action-label">{{ t('macro_panel_key_id') }}</span>
+                  <n-input-number
+                    v-model:value="addActionKeyId"
+                    :min="0"
+                    :disabled="addActionIsVirtual"
+                    :aria-label="t('macro_panel_key_id')"
+                    size="small"
+                  />
+                </div>
+
+                <div class="add-action-field binding-field">
+                  <span class="add-action-label">{{ t('macro_panel_binding') }}</span>
+                  <div class="add-action-binding">
+                    <KeyEditCell v-model:value="addActionKeycode" :x="0" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </n-card>
 
           <section class="macro-editor" :style="gridStyle">
             <div class="list-container">
@@ -567,7 +742,7 @@ onBeforeUnmount(() => {
 .toolbar-selection, .toolbar-actions { gap: 8px; }
 .macro-selector { width: 148px; }
 .macro-count { font-size: 12px; color: var(--n-text-color-3); white-space: nowrap; }
-.macro-workspace { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 16px; overflow: hidden; }
+.macro-workspace { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 0px 16px 16px; overflow: hidden; }
 .macro-recorder {
   box-sizing: border-box;
   width: clamp(210px, 23vw, 280px);
@@ -584,6 +759,13 @@ onBeforeUnmount(() => {
   cursor: crosshair;
   transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
+.macro-add-card {
+  box-sizing: border-box;
+  width: clamp(280px, 26vw, 360px);
+  min-width: 280px;
+  height: 100%;
+  flex: 0 0 clamp(280px, 26vw, 360px);
+}
 .macro-recorder:hover, .macro-recorder.is-recording { border-color: var(--n-primary-color); }
 .macro-recorder.is-recording { background: color-mix(in srgb, var(--n-primary-color) 14%, var(--n-color)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--n-primary-color) 13%, transparent); }
 .macro-recorder.is-full { cursor: not-allowed; opacity: 0.7; }
@@ -595,14 +777,34 @@ onBeforeUnmount(() => {
 .recorder-copy p { margin: 0; color: var(--n-text-color-3); font-size: 13px; line-height: 1.6; }
 .recorder-count { display: flex; align-items: baseline; gap: 4px; color: var(--n-text-color-3); font-size: 12px; }
 .recorder-count span { color: var(--n-primary-color); font-size: 28px; font-variant-numeric: tabular-nums; }
+.add-card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.macro-add-form { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.add-action-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; row-gap: 12px; }
+.add-action-field { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
+.add-action-label { color: var(--n-text-color); white-space: nowrap; }
+.add-action-field :deep(.n-input-number), .add-action-field :deep(.n-select) { width: 100%; min-width: 0; }
+.delay-field { grid-column: 1 / -1; }
+.delay-controls { display: flex; min-width: 0; }
+.delay-controls :deep(.n-select) { flex: 1 1 auto; min-width: 0; width: auto; }
+.delay-controls :deep(.n-input-number) { flex: 0 0 92px; width: 92px; }
+.add-action-binding { width: 54px; height: 54px; display: flex; align-items: center; position: relative; }
+.add-action-binding :deep(.key) { width: 54px; height: 54px; }
 .macro-editor { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; border: 1px solid var(--n-border-color); border-radius: var(--n-border-radius); }
 .list-container { flex: 1; min-width: 0; overflow: hidden; padding: 0; }
 .custom-list { background: transparent; }
+:deep(.custom-list .n-list__header) {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 6px 12px;
+  background-color: var(--n-color);
+  border-bottom: 1px solid var(--n-border-color);
+}
 .grid-row { display: grid; grid-template-columns: var(--grid-cols); gap: var(--row-gap); align-items: center; }
 .header-text { font-weight: 500; color: rgb(118, 124, 130); font-size: 13px; }
 :global(.dark) .header-text { color: rgba(255, 255, 255, 0.8); }
 .list-item-row { background-color: var(--n-color); transition: background-color 0.3s; will-change: transform; transform: translate3d(0, 0, 0); backface-visibility: hidden; z-index: 1; }
-:deep(.n-list-item) { padding: 8px 16px; }
+:deep(.n-list-item) { padding: 0px 12px; }
 .center-cell { display: flex; justify-content: center; align-items: center; height: 100%; }
 .n-input-number, .n-select { width: 100%; }
 .list-transition-group { position: relative; min-height: 50px; }
@@ -617,6 +819,8 @@ onBeforeUnmount(() => {
 @media (max-width: 900px) {
   .macro-workspace { flex-direction: column; }
   .macro-recorder { width: 100%; min-width: 0; min-height: 126px; }
+  .macro-add-card { width: 100%; min-width: 0; height: auto; flex: 0 0 auto; }
+  .macro-add-form { overflow: visible; }
 }
 
 @media (max-width: 560px) {
