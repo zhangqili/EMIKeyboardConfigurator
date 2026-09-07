@@ -11,6 +11,7 @@ const DEVICES = [
     "Destrez Asural Right",
     "Open28S",
     "Aterty Magnetic Gaming Keyboard",
+    "Vino LeverlessKeyboard",
     "ANSI 104 Sample",
 ];
 
@@ -30,7 +31,8 @@ function create_controller(device: string): ekc.KeyboardController {
         case "Zellia Starlight": return new ekc.ZelliaStarlightController();
         case "Destrez Asural Left": return new ekc.DestrezAsuralLeftController();
         case "Destrez Asural Right": return new ekc.DestrezAsuralRightController();
-        case "Open28S": return new ekc.Open28SController(); break;
+        case "Open28S": return new ekc.Open28SController();
+        case "Vino LeverlessKeyboard": return new ekc.VinoLeverlessKeyboardController();
         case "ANSI 104 Sample": return new ekc.ANSI104SampleController();
         default: return new ekc.ANSI104SampleController();;
     }

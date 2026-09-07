@@ -121,6 +121,7 @@ function create_controller(device: string): SafeController {
     case "Destrez Asural Right": ctrl = new ekc.DestrezAsuralRightController(); break;
     case "Open28S": ctrl = new ekc.Open28SController(); break;
     case "Aterty Magnetic Gaming Keyboard": ctrl = new ekc.AT32KeyboardController(); break;
+    case "Vino LeverlessKeyboard": return new ekc.VinoLeverlessKeyboardController(); break;
     case "ANSI 104 Sample": ctrl = new ekc.ANSI104SampleController(); break;
     default: ctrl = new ekc.ANSI104SampleController();
   }
