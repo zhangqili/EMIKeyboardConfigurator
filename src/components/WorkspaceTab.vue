@@ -3,6 +3,7 @@ import { NFlex, NButton, NIcon } from 'naive-ui';
 
 defineProps<{
   title: string;
+  ordinal?: number;
   icon?: any;
   isActive: boolean;
   isDragging: boolean;
@@ -35,7 +36,7 @@ defineEmits(['select', 'close', 'dragstart', 'dragend']);
     <n-flex :align="'center'" :wrap="false" style="gap: 8px; pointer-events: none;">
       
       <component v-if="icon" :is="icon" />
-      <span>{{ title }}</span>
+      <span>{{ title }}<span v-if="ordinal !== undefined" class="tab-ordinal"> #{{ ordinal }}</span></span>
 
       <div
         class="tab-close-slot"
@@ -80,6 +81,7 @@ defineEmits(['select', 'close', 'dragstart', 'dragend']);
 .custom-tab-btn:hover { background-color: rgba(128, 128, 128, 0.1); }
 .custom-tab-btn.is-active { background-color: rgba(128, 128, 128, 0.2); }
 .custom-tab-btn.is-dimmed { opacity: 0.5; }
+.tab-ordinal { opacity: 0.5; }
 
 .tab-close-slot {
   display: flex;

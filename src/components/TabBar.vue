@@ -1,13 +1,21 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
-import { NFlex, NButton, NIcon, NPopover, NInput, NScrollbar } from 'naive-ui';
-import { PlusFilled as PlusIcon } from '@vicons/material';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { NButton, NIcon, NPopover, NInput, NScrollbar } from 'naive-ui';
+import { PlusFilled as PlusIcon, ChevronLeftOutlined as LeftIcon, ChevronRightOutlined as RightIcon } from '@vicons/material';
 import WorkspaceTab from './WorkspaceTab.vue';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
 const isPopoverVisible = ref(false);
 const searchQuery = ref('');
+const tabRowRef = ref<HTMLElement | null>(null);
+const tabViewportRef = ref<HTMLElement | null>(null);
+const tabListRef = ref<HTMLElement | null>(null);
+const addButtonRef = ref<HTMLElement | null>(null);
+const hasOverflow = ref(false);
+const canScrollLeft = ref(false);
+const canScrollRight = ref(false);
+let resizeObserver: ResizeObserver | undefined;
 
 const props = defineProps<{
   tabs: any[];
@@ -17,6 +25,14 @@ const props = defineProps<{
 
 // 注意：这里我们定义 add 事件会传递两个参数 (name, mode)
 const emit = defineEmits(['update:currentTab', 'close', 'add', 'reorder']);
+
+const physicalTabCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const tab of props.tabs) {
+    if (!tab.isDemo && tab.binding) counts.set(tab.deviceName, (counts.get(tab.deviceName) ?? 0) + 1);
+  }
+  return counts;
+});
 
 // 实时过滤设备列表
 const filteredDevices = computed(() => {
@@ -35,6 +51,77 @@ function handleSelect(key: string, mode: 'authorize' | 'demo') {
 
 const draggedTabIndex = ref<number | null>(null);
 let dragLock = false; 
+const currentIndex = computed(() => props.tabs.findIndex(tab => tab.id === props.currentTab));
+
+function switchTab(direction: number) {
+  const index = currentIndex.value;
+  if (index < 0 || draggedTabIndex.value !== null) return;
+  const nextIndex = Math.max(0, Math.min(props.tabs.length - 1, index + direction));
+  if (nextIndex !== index) emit('update:currentTab', props.tabs[nextIndex].id);
+}
+
+function handleWheel(event: WheelEvent) {
+  // Preserve browser zoom, horizontal scrolling and the device picker.
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      isPopoverVisible.value || draggedTabIndex.value !== null ||
+      props.tabs.length < 2 || event.deltaY === 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+
+  event.preventDefault();
+  switchTab(Math.sign(event.deltaY));
+}
+
+function updateScrollState() {
+  const viewport = tabViewportRef.value;
+  if (!viewport) return;
+  canScrollLeft.value = viewport.scrollLeft > 1;
+  canScrollRight.value = viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1;
+}
+
+function scrollTabs(direction: number) {
+  const viewport = tabViewportRef.value;
+  if (!viewport || draggedTabIndex.value !== null) return;
+  viewport.scrollBy({ left: direction * viewport.clientWidth * 0.8, behavior: 'smooth' });
+}
+
+function revealActiveTab() {
+  const viewport = tabViewportRef.value;
+  const active = viewport?.querySelector<HTMLElement>('.custom-tab-btn.is-active');
+  if (!viewport || !active) return;
+  const bounds = viewport.getBoundingClientRect();
+  const tabBounds = active.getBoundingClientRect();
+  if (tabBounds.left < bounds.left) viewport.scrollLeft += tabBounds.left - bounds.left;
+  else if (tabBounds.right > bounds.right) viewport.scrollLeft += tabBounds.right - bounds.right;
+  updateScrollState();
+}
+
+function updateOverflow() {
+  const row = tabRowRef.value;
+  const list = tabListRef.value;
+  const add = addButtonRef.value;
+  if (!row || !list || !add) return;
+  // Measure capacity without arrows so showing them cannot keep overflow stuck on.
+  hasOverflow.value = list.scrollWidth > row.clientWidth - add.offsetWidth - 6 + 1;
+  void nextTick(() => {
+    revealActiveTab();
+    updateScrollState();
+  });
+}
+
+watch(() => props.currentTab, revealActiveTab, { flush: 'post' });
+watch(() => props.tabs.map(tab => [tab.id, tab.title]), updateOverflow, { flush: 'post' });
+
+onMounted(() => {
+  resizeObserver = new ResizeObserver(updateOverflow);
+  for (const element of [tabRowRef.value, tabListRef.value, addButtonRef.value]) {
+    if (element) resizeObserver.observe(element);
+  }
+  updateOverflow();
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  document.removeEventListener('dragover', handleGlobalDragOver);
+});
 
 function handleDragStart(index: number, event: DragEvent) {
   if (event.dataTransfer) {
@@ -52,7 +139,8 @@ function handleGlobalDragOver(event: DragEvent) {
   if (draggedTabIndex.value === null || dragLock) return;
 
   const clientX = event.clientX;
-  const tabElements = document.querySelectorAll('.custom-tab-btn');
+  const tabElements = tabListRef.value?.querySelectorAll('.custom-tab-btn');
+  if (!tabElements) return;
   let targetIndex = -1;
 
   tabElements.forEach((el, index) => {
@@ -87,28 +175,44 @@ function handleDragEnd() {
 </script>
 
 <template>
-  <div class="tab-bar-layout">
-    <n-flex :align="'center'" :wrap="false" style="gap: 6px; height: 40px;">
+  <div class="tab-bar-layout" @wheel="handleWheel">
+    <div ref="tabRowRef" class="tab-bar-row">
+      <n-button v-if="hasOverflow" class="tab-nav-btn" circle quaternary :focusable="false"
+        :aria-label="t('main_scroll_tabs_left')" :title="t('main_scroll_tabs_left')"
+        :disabled="!canScrollLeft || draggedTabIndex !== null" @click="scrollTabs(-1)">
+        <template #icon><n-icon><LeftIcon /></n-icon></template>
+      </n-button>
+      <div ref="tabViewportRef" class="tab-viewport" @scroll="updateScrollState">
+        <div ref="tabListRef" class="tab-list-width">
       
-      <TransitionGroup name="tab-list" tag="div" class="tab-list-container" :class="{ 'is-dragging-mode': draggedTabIndex !== null }">
-        <WorkspaceTab
-          v-for="(tab, index) in tabs"
-          :key="tab.id"
-          :title="tab.title"
-          :icon="availableDevices.find((d: any) => d.key === tab.deviceName)?.icon"
-          :is-active="currentTab === tab.id"
-          :is-dragging="draggedTabIndex === index"
-          :status="tab.status"
-          :closable="tab.isDemo || tab.devicePresent === false"
-          :dimmed="!tab.isDemo && tab.devicePresent === false"
-          @mousedown="$emit('update:currentTab', tab.id)"
-          @select="$emit('update:currentTab', tab.id)"
-          @close="$emit('close', tab.id)"
-          @dragstart="handleDragStart(index, $event)"
-          @dragend="handleDragEnd"
-        />
+          <TransitionGroup name="tab-list" tag="div" class="tab-list-container" :class="{ 'is-dragging-mode': draggedTabIndex !== null }">
+            <WorkspaceTab
+              v-for="(tab, index) in tabs"
+              :key="tab.id"
+              :title="tab.title"
+              :ordinal="!tab.isDemo && (physicalTabCounts.get(tab.deviceName) ?? 0) > 1 ? tab.binding?.ordinal : undefined"
+              :icon="availableDevices.find((d: any) => d.key === tab.deviceName)?.icon"
+              :is-active="currentTab === tab.id"
+              :is-dragging="draggedTabIndex === index"
+              :status="tab.status"
+              :closable="tab.isDemo || tab.binding?.present === false"
+              :dimmed="!tab.isDemo && tab.binding?.present === false"
+              @mousedown="$emit('update:currentTab', tab.id)"
+              @select="$emit('update:currentTab', tab.id)"
+              @close="$emit('close', tab.id)"
+              @dragstart="handleDragStart(index, $event)"
+              @dragend="handleDragEnd"
+            />
 
-        <div key="add-button" class="add-btn-wrapper" style="cursor: default;">
+          </TransitionGroup>
+        </div>
+      </div>
+      <n-button v-if="hasOverflow" class="tab-nav-btn" circle quaternary :focusable="false"
+        :aria-label="t('main_scroll_tabs_right')" :title="t('main_scroll_tabs_right')"
+        :disabled="!canScrollRight || draggedTabIndex !== null" @click="scrollTabs(1)">
+        <template #icon><n-icon><RightIcon /></n-icon></template>
+      </n-button>
+        <div ref="addButtonRef" class="add-btn-wrapper" style="cursor: default;">
           <n-popover 
             placement="bottom-start" 
             trigger="click" 
@@ -156,16 +260,18 @@ function handleDragEnd() {
             </n-scrollbar>
           </n-popover>
         </div>
-      </TransitionGroup>
-      
-    </n-flex>
+    </div>
   </div>
 </template>
 
 <style scoped>
 /* 保持原有布局样式... */
-.tab-bar-layout { flex: 0 0 auto; padding: 6px 8px; background-color: var(--n-color-embedded); border-bottom: 1px solid var(--n-border-color); overflow-x: auto; }
-.tab-bar-layout::-webkit-scrollbar { display: none; }
+.tab-bar-layout { flex: 0 0 auto; min-width: 0; padding: 6px 8px; background-color: var(--n-color-embedded); border-bottom: 1px solid var(--n-border-color); }
+.tab-bar-row { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; }
+.tab-viewport { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tab-viewport::-webkit-scrollbar { display: none; }
+.tab-list-width { width: max-content; }
+.tab-nav-btn { flex: 0 0 32px; width: 32px; height: 32px; }
 .tab-list-container { display: flex; align-items: center; height: 40px; }
 .add-btn-wrapper { display: flex; align-items: center; flex-shrink: 0; }
 .add-tab-btn { width: 32px; height: 32px; }

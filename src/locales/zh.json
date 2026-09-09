@@ -1,4 +1,8 @@
 {
+    "main_scroll_tabs_left": "向左滚动标签栏",
+    "main_scroll_tabs_right": "向右滚动标签栏",
+    "main_device_identity_conflict": "设备 {device} 同时匹配多个型号：{models}，无法创建设备标签。",
+    "main_device_detection_failed": "设备检测失败，请重新连接设备后重试。",
     "toolbar_connect": "连接",
     "toolbar_disconnect": "断开连接",
     "toolbar_apply": "应用",

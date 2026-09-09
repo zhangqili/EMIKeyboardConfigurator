@@ -2,6 +2,8 @@ import { LibampKeyboardController } from '../libamp_keyboard_controller/controll
 import { IAdvancedKey, IKeyboardController, IRGBConfig, KeyMode, CalibrationMode, RGBMode, Keycode, KeyModifier, AdvancedKey, KeyboardKeycode, LayerControlKeycode, KeyboardController, DynamicKey, DynamicKeyType, DynamicKeyStroke4x4, DynamicKeyModTap, DynamicKeyToggleKey, DynamicKeyMutex, IDynamicKey, IDynamicKeyStroke4x4, IDynamicKeyModTap, IDynamicKeyToggleKey, IDynamicKeyMutex, RGBBaseConfig, detectHIDDevice, GamepadKeycode } from '../../interface';
 
 import layout from './keyboard_layout.json?raw';
+import { detectUSBDevice } from '../../dfu/web-dfu';
+import { USBDevice } from '../../dfu/webusb-types';
 export class VinoLeverlessKeyboardController extends LibampKeyboardController {
     ADVANCED_KEY_NUM: number = 16;
     profile_number:number = 4;
@@ -19,6 +21,10 @@ export class VinoLeverlessKeyboardController extends LibampKeyboardController {
             productId: 22319,
             usagePage: 0xFF60,
             }, silent, "Vino LeverlessKeyboard");
+    }
+
+    async detect_bootloader(silent: boolean = false): Promise<USBDevice[]> {
+        return detectUSBDevice({ vendorId: 0x0483, productId: 0xDF11 }, silent);
     }
 
     get_layout_json(): string {
@@ -61,6 +67,10 @@ export class VinoLeverlessKeyboardController extends LibampKeyboardController {
                     Keycode.P,
                     Keycode.Escape
                 ],
+                Array(16).fill(Keycode.KeyTransparent),
+                Array(16).fill(Keycode.KeyTransparent),
+                Array(16).fill(Keycode.KeyTransparent),
+                Array(16).fill(Keycode.KeyTransparent),
         ];
         this.dynamic_keys = Array(8).fill(null).map(() => (new DynamicKey()));;
     }

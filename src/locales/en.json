@@ -1,4 +1,8 @@
 {
+    "main_scroll_tabs_left": "Scroll tabs left",
+    "main_scroll_tabs_right": "Scroll tabs right",
+    "main_device_identity_conflict": "Device {device} matches multiple models: {models}. A device tab cannot be assigned.",
+    "main_device_detection_failed": "Device detection failed. Reconnect the device and try again.",
     "toolbar_connect": "Connect",
     "toolbar_disconnect": "Disconnect",
     "toolbar_apply": "Apply",

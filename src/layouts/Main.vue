@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, h, watch, onBeforeUnmount} from "vue";
+import { ref, onMounted, computed, h, watch, markRaw, onBeforeUnmount} from "vue";
 import { NTabs, NTab, useNotification, NButton, NDropdown, NConfigProvider, NGlobalStyle, NLayout, darkTheme, NEmpty, NIcon, NFlex, useMessage } from 'naive-ui';
 import { useI18n } from "vue-i18n";
 import * as apis from '@/apis/api';
@@ -14,7 +14,12 @@ import WorkspaceTabComponent from '@/components/WorkspaceTab.vue';
 import TabBar from '@/components/TabBar.vue'
 import { setI18nLanguage } from "@/locales/i18n";
 //const channel = new BroadcastChannel('app_duplicate_check_channel');
+import { bindController, createDeviceTabs, type DeviceBinding } from '@/devices/deviceTabs';
 export type SafeController = Omit<ekc.KeyboardController, 'listeners'>;
+type HIDDevice = Parameters<SafeController['connect']>[0];
+const hid = (navigator as Navigator & {
+  hid?: EventTarget & { getDevices(): Promise<HIDDevice[]> };
+}).hid;
 
 const { t } = useI18n();
 const notification = useNotification();
@@ -33,12 +38,10 @@ interface WorkspaceTab {
   deviceName: string;
   controller: SafeController;
   status?: 'disconnected' | 'connected' | 'ready';
-  // 物理设备是否仍然存在。断开后保留标签页，重连时复用该标签页。
-  devicePresent?: boolean;
+  // 保留设备绑定；重枚举且只有唯一匹配时更新绑定对象。
+  binding?: DeviceBinding<HIDDevice>;
   // 新增：标识是否为演示模式
   isDemo?: boolean;
-  // 新增：记录该标签页绑定的物理设备索引
-  physicalIndex?: number;
 }
 
 let tabIndex = 1;
@@ -128,53 +131,13 @@ function create_controller(device: string): SafeController {
   return ctrl as SafeController;
 }
 
-// 重构：支持指定演示模式和物理设备索引，并完美隔离物理连接
-function handleAddTab(deviceName: string, isDemo: boolean = false, physicalIndex: number = 0) {
+function handleAddTab(deviceName: string, isDemo = false, binding?: DeviceBinding<HIDDevice>) {
+  if (!isDemo && !binding) return;
   const id = `tab-${tabIndex++}`;
-  const ctrl = create_controller(deviceName);
-
-  if (isDemo) {
-    // 演示模式：完全阻断设备探测与连接
-    ctrl.detect = async () => [];
-    ctrl.connect = async () => false;
-  } else {
-    // 物理模式：拦截 detect 方法
-    const originalDetect = ctrl.detect.bind(ctrl);
-    ctrl.detect = async (silent?: boolean) => {
-      // 1. 强制使用静默模式 (传入 true，等同于 navigator.hid.getDevices()) 
-      // 获取当前所有已授权并在电脑上插着的该型号设备
-      const devs: any[] = await originalDetect(true); 
-      
-      // 2. 如果成功拿到，并且数量能覆盖当前标签页的物理索引
-      if (devs && devs.length > physicalIndex) {
-        // 直接返回与此标签页对应的这唯一一个设备！
-        // 因为返回的数组里只有 1 个设备，DeviceWorkspace.vue 中的 connect(d[0]) 就会直接秒连，彻底不再弹窗！
-        return [devs[physicalIndex]];
-      }
-      
-      // 3. 只有在静默获取不到（比如设备还没授权）时，才按原样执行可能会弹窗的操作
-      const fallbackDevs = await originalDetect(silent);
-      if (fallbackDevs && fallbackDevs.length > 0) {
-        return fallbackDevs;
-      }
-
-      return [];
-    };
-  }
-
-  // UI区分显示：演示模式增加后缀
-  const displayTitle = isDemo ? `${deviceName} ${'('+t('demo')+')'}` : deviceName;
-
-  tabs.value.push({ 
-    id, 
-    title: displayTitle, 
-    deviceName, 
-    controller: ctrl, 
-    status: 'disconnected',
-    devicePresent: !isDemo,
-    isDemo,
-    physicalIndex
-  });
+  const ctrl = markRaw(create_controller(deviceName));
+  bindController(ctrl, isDemo ? undefined : binding, () => hid?.getDevices() ?? Promise.resolve([]));
+  const title = isDemo ? `${deviceName} (${t('demo')})` : deviceName;
+  tabs.value.push({ id, title, deviceName, controller: ctrl, status: 'disconnected', isDemo, binding });
   currentTab.value = id;
 }
 
@@ -187,67 +150,67 @@ function handleReorder(fromIndex: number, toIndex: number) {
 function handleCloseTab(id: string) {
   const index = tabs.value.findIndex((t) => t.id === id);
   if (index !== -1) {
-    tabs.value[index].controller.disconnect();
+    const tab = tabs.value[index];
+    if (tab.binding) deviceTabs.forget(tab.binding.device);
+    else tab.controller.disconnect();
     tabs.value.splice(index, 1);
-    if (currentTab.value === id && tabs.value.length > 0) {
-      currentTab.value = tabs.value[Math.max(0, index - 1)].id;
-    }
+    if (currentTab.value === id) currentTab.value = tabs.value[Math.max(0, index - 1)]?.id ?? '';
   }
 }
 
-const lastPhysicalCounts = ref<Record<string, number>>({});
 let hotplugTimer: ReturnType<typeof setTimeout> | null = null;
+let disposed = false;
+const deviceTabs = createDeviceTabs<HIDDevice>({
+  reconnectKey: device => JSON.stringify([device.vendorId, device.productId, device.productName]),
+  async detect() {
+    const detected = new Map<string, HIDDevice[]>();
+    for (const { key } of availableDevices.value) {
+      const devices = await create_controller(key).detect(true);
+      detected.set(key, devices.map(device => markRaw(device)));
+    }
+    return detected;
+  },
+  added: binding => handleAddTab(binding.deviceName, false, binding),
+  offline(binding) {
+    const tab = tabs.value.find(tab => tab.binding === binding);
+    if (tab) {
+      tab.controller.disconnect();
+      tab.status = 'disconnected';
+    }
+  },
+  conflict(device, models) {
+    message.error(t('main_device_identity_conflict', { device: device.productName, models: models.join(', ') }));
+  },
+});
 
 async function checkHotplug() {
-  if (!('hid' in navigator)) return;
-
-  for (const deviceObj of availableDevices.value) {
-    const deviceName = deviceObj.key;
-    const tempController = create_controller(deviceName);
-    try {
-      const detected = await tempController.detect(true);
-      const currentCount = detected ? detected.length : 0;
-      const previousCount = lastPhysicalCounts.value[deviceName] || 0;
-
-      if (currentCount > previousCount) {
-        const added = currentCount - previousCount;
-        // 优先复用之前因断开而保留的标签页，避免重连后创建重复标签。
-        const disconnectedTabs = tabs.value.filter(t =>
-          t.deviceName === deviceName && !t.isDemo && t.devicePresent === false
-        );
-        const reusedCount = Math.min(added, disconnectedTabs.length);
-        for (let i = 0; i < reusedCount; i++) {
-          disconnectedTabs[i].devicePresent = true;
-          disconnectedTabs[i].physicalIndex = previousCount + i;
-        }
-
-        for (let i = reusedCount; i < added; i++) {
-          // 热插拔：传入 isDemo=false，并赋予其专门的 physicalIndex
-          handleAddTab(deviceName, false, previousCount + i);
-        }
-      } else if (currentCount < previousCount) {
-        const removed = previousCount - currentCount;
-        // 设备断开时保留标签页，只将其标记为离线并允许用户关闭。
-        const connectedTabs = tabs.value.filter(t =>
-          t.deviceName === deviceName && !t.isDemo && t.devicePresent !== false
-        );
-        for (let i = 0; i < removed && i < connectedTabs.length; i++) {
-          connectedTabs[connectedTabs.length - 1 - i].devicePresent = false;
-        }
-      }
-      lastPhysicalCounts.value[deviceName] = currentCount;
-    } catch (e) {
-      console.warn(`检测 ${deviceName} 状态时出错:`, e);
-    }
+  if (disposed || !hid) return;
+  try {
+    await deviceTabs.refresh();
+  } catch (error) {
+    console.warn('Device detection failed', error);
+    if (!disposed) message.error(t('main_device_detection_failed'));
   }
 }
 
 function triggerHotplugCheck() {
+  if (disposed) return;
   if (hotplugTimer) clearTimeout(hotplugTimer);
-  hotplugTimer = setTimeout(() => { checkHotplug(); }, 500);
+  // Invalidate an in-flight snapshot immediately, without overlapping scans.
+  void checkHotplug();
+  hotplugTimer = setTimeout(() => { hotplugTimer = null; void checkHotplug(); }, 500);
+}
+
+function handleHidDisconnect(event: Event) {
+  deviceTabs.disconnect((event as Event & { device: HIDDevice }).device);
+  triggerHotplugCheck();
 }
 
 onMounted(async () => {
+  if (hid) {
+    hid.addEventListener('connect', triggerHotplugCheck);
+    hid.addEventListener('disconnect', handleHidDisconnect);
+  }
   notification.warning({
     title: t('main_development_warning_title'),
     content: t('main_development_warning_content'),
@@ -277,7 +240,7 @@ onMounted(async () => {
     });
   }
 
-  if (!('hid' in navigator) && localStorage.getItem('dontShowWebHIDDetect') != 'true') {
+  if (!hid && localStorage.getItem('dontShowWebHIDDetect') != 'true') {
     const webhid_detect_notification = notification.warning({
       title: t('main_webhid_detect_title'),
       content: t('main_webhid_detect_content'), duration: 5000,
@@ -315,14 +278,10 @@ onMounted(async () => {
       devicesWithIcons.push({ label, key: label });
     }
   }
+  if (disposed) return;
   availableDevices.value = devicesWithIcons;
 
   await checkHotplug();
-
-  if ('hid' in navigator) {
-    (navigator as any).hid.addEventListener('connect', triggerHotplugCheck);
-    (navigator as any).hid.addEventListener('disconnect', triggerHotplugCheck);
-  }
 /*
   channel.onmessage = (event) => {
     if (event.data === 'ping') {
@@ -348,7 +307,7 @@ async function handleAddRequest(name: string, mode: 'authorize' | 'demo') {
     const tempCtrl = create_controller(name);
     try {
       const devices = await tempCtrl.detect(); 
-      console.log(devices);
+      if (disposed) return;
       if (devices && devices.length > 0) {
         // 使用国际化键名：授权成功
         message.success(t('main_auth_success'));
@@ -366,7 +325,14 @@ async function handleAddRequest(name: string, mode: 'authorize' | 'demo') {
 }
 
 onBeforeUnmount(() => {
-  //channel.close();
+  disposed = true;
+  if (hotplugTimer) clearTimeout(hotplugTimer);
+  if (hid) {
+    hid.removeEventListener('connect', triggerHotplugCheck);
+    hid.removeEventListener('disconnect', handleHidDisconnect);
+  }
+  deviceTabs.dispose();
+  for (const tab of tabs.value) tab.controller.disconnect();
 });
 
 const activeTab = computed(() => tabs.value.find(t => t.id === currentTab.value));
@@ -382,7 +348,7 @@ const activeTab = computed(() => tabs.value.find(t => t.id === currentTab.value)
 
       <div class="workspace-viewport">
         <DeviceWorkspace v-for="tab in tabs" :key="tab.id" v-show="currentTab === tab.id" :device-name="tab.deviceName"
-          :controller="tab.controller" :is-demo="tab.isDemo" :device-present="tab.devicePresent !== false"
+          :controller="tab.controller" :is-demo="tab.isDemo" :device-present="tab.binding?.present !== false"
           @update-status="(s: any) => tab.status = s" />
         <DeviceWorkspace v-if="tabs.length === 0" device-name="" :controller="undefined" />
       </div>

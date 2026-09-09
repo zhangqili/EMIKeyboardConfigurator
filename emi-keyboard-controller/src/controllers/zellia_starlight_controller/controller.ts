@@ -22,11 +22,13 @@ export class ZelliaStarlightController extends LibampKeyboardController {
     }
 
     async detect(silent: boolean = false): Promise<HIDDevice[]> {
-        return detectHIDDevice({
+        const devices = await detectHIDDevice({
             vendorId: 0xFEED,
             productId: 22319,
             usagePage: 0xFF60
-            }, silent, "Zellia");
+            }, silent, "ZelliaKB");
+        return devices.filter(device =>
+            !device.productName.includes("Zellia 60") && !device.productName.includes("Zellia 80"));
     }
 
     async detect_bootloader(silent: boolean = false): Promise<USBDevice[]> {

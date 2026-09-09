@@ -60,7 +60,7 @@ export class Zellia60Controller extends LibampKeyboardController {
             vendorId: 0xFEED,
             productId: 22319,
             usagePage: 0xFF60
-            }, silent, "Zellia");
+            }, silent, "Zellia 60");
     }
 
     async detect_bootloader(silent: boolean = false): Promise<USBDevice[]> {

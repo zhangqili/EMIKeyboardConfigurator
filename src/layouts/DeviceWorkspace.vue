@@ -288,8 +288,15 @@ watch(() => props.deviceName, async (newName) => {
   subscribeController(controller.value);
 }, { immediate: true });
 
+watch(() => props.devicePresent, present => {
+  if (present === false) {
+    isConnected.value = false;
+    waitingForUpdate.value = false;
+  }
+});
+
 async function connect_device() {
-    if (!controller.value) return false;
+    if (!controller.value || props.isDemo || props.devicePresent === false) return false;
     var d = await controller.value.detect();
     if (d.length > 0) return await controller.value.connect(d[0]);
     else return false;
