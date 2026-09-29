@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, inject, type Ref, reactive, ref, type CSSProperties  } from "vue";
 import * as kle from "@ijprest/kle-serial";
-import { Translation } from "vue-i18n";
+import { useI18n } from "vue-i18n";
 import {useMainStore} from "@/store/main"
 import * as ekc from "emi-keyboard-controller";
 import { storeToRefs } from "pinia";
 import { NPopover, NButton} from 'naive-ui'
 import { DynamicKeyToKeyName, keyCodeToString, keyModeDisplayMap, rgbModeDisplayMap, rgbToHex } from "@/apis/utils";
+import { formatCount, statisticsHeatColor } from "@/views/statistics/statistics";
 import PlainKey from "./PlainKey.vue";
 
 const store = useMainStore();
+const { t } = useI18n();
 
 interface KeyboardContext {
   advancedKeys: Ref<ekc.IAdvancedKey[]>;
@@ -18,6 +20,7 @@ interface KeyboardContext {
   dynamicKeys: Ref<ekc.IDynamicKey[]>;
   currentLayerIndex: Ref<number>;
   tabSelection: Ref<string | null>;
+  statistics: Ref<ekc.IStatistics>;
 }
 
 const { 
@@ -26,10 +29,20 @@ const {
   keymap, 
   currentLayerIndex, 
   tabSelection,
-  dynamicKeys
+  dynamicKeys,
+  statistics
 } = inject<KeyboardContext>('keyboardContext')!;
 
 const emit = defineEmits(['click', 'mousedown', 'mouseenter', 'mouseup', 'mouseleave']);
+
+/** 统计视图：设备读回的每个键触发次数，尚未读取到时为空数组。 */
+const statisticsCounts = computed<number[]>(() => statistics.value?.key_counts ?? []);
+const hasStatistics = computed(() => statisticsCounts.value.length > 0);
+/** 只有在统计视图且已读到设备读数时，键帽才显示统计信息。 */
+const statisticsMode = computed(() => tabSelection.value === 'StatisticsPanel' && hasStatistics.value);
+/** 触发次数最多的按键，用于把次数换算成热力强度。 */
+const statisticsHighest = computed(() => statisticsCounts.value.reduce(
+  (max, count) => (Number.isFinite(count) && count > max ? count : max), 0));
 
 const labels = computed(() => {
   let labels = [...props.labels];
@@ -102,6 +115,17 @@ const labels = computed(() => {
       labels[6] = advancedKeys.value[props.id].state.toString();
       break;
     }
+    case "StatisticsPanel": {
+      labels = labels.map(() => "");
+      if (hasStatistics.value) {
+        // 键帽上只显示触发次数。
+        labels[0] = formatCount(statisticsCounts.value[props.id] ?? 0);
+      } else {
+        // 还没读到统计信息时保持其它面板的默认展示，避免整块键盘都显示 0。
+        labels[0] = props.id.toString();
+      }
+      break;
+    }
     default: {
       labels = labels.map(() => "");
       labels[0] = props.id.toString();
@@ -112,6 +136,13 @@ const labels = computed(() => {
 });
 
 const color = computed(() => {
+  // 统计视图把键盘画成热力图：触发过的按键按使用频率着色，未触发过的保持默认底色。
+  if (statisticsMode.value) {
+    const count = statisticsCounts.value[props.id] ?? 0;
+    if (!(count > 0)) return undefined;
+    const theme: 'light' | 'dark' = store.themeName === 'light' ? 'light' : 'dark';
+    return statisticsHeatColor(count / Math.max(1, statisticsHighest.value), store.themePrimaryColor, theme);
+  }
   if(rgbConfigs.value[props.id])
     return rgbToHex(rgbConfigs.value[props.id].rgb);
 })
@@ -143,7 +174,9 @@ const tooltipContent = computed(() => {
   //content.push(`Index: ${props.index}`); // 显示索引
   
   // 添加当前模式下计算出的非空标签信息
-  labels.value.forEach(label => {
+  labels.value.forEach((label, index) => {
+    // 统计视图的键帽只放次数，提示里改用下面带说明的一行，避免出现一个孤立的数字
+    if (statisticsMode.value && index === 0) return;
     if (label && label.trim() !== "") {
       // 移除可能存在的制表符，换成空格以便阅读
       content.push(label.replace(/\t/g, " ")); 
@@ -156,6 +189,9 @@ const tooltipContent = computed(() => {
   }
   if ((tabSelection.value === 'KeymapPanel' || tabSelection.value === 'DynamicKeyPanel' )&& keymap.value[currentLayerIndex.value][props.id]) {
      content.push(`Keycode:  ${toUint16Hex(keymap.value[currentLayerIndex.value][props.id])}`);
+  }
+  if (statisticsMode.value) {
+     content.push(`${t('statistics_panel_column_count')}: ${formatCount(statisticsCounts.value[props.id] ?? 0)}`);
   }
   return content;
 });

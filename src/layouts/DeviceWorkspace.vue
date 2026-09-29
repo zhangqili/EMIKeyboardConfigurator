@@ -21,6 +21,7 @@ import MacroPanel from "@/views/MacroPanel.vue";
 import OscilloscopePanel from "@/views/OscilloscopePanel.vue";
 import ConsolePanel from "@/views/ConsolePanel.vue";
 import FirmwarePanel from "@/views/FirmwarePanel.vue";
+import StatisticsPanel from "@/views/StatisticsPanel.vue";
 import KeyboardRender from "@/components/KeyboardRender.vue";
 import cloneDeep from "lodash/cloneDeep";
 import { setI18nLanguage } from "@/locales/i18n";
@@ -31,6 +32,7 @@ import { KeyboardOff as KeyboardOffIcon } from '@vicons/tabler';
 import KeyboardRenderToolbar from '@/components/KeyboardRenderToolbar.vue';
 import LayoutSubSelector from "@/components/LayoutSubSelector.vue";
 import { ViewQuiltOutlined } from '@vicons/material'
+import { useLayoutOptionsSync } from '@/devices/layoutOptions';
 
 type SafeController = Omit<ekc.KeyboardController, 'listeners'>;
 
@@ -64,6 +66,8 @@ const selectedProfileIndex = ref<number | undefined>(undefined);
 const oscilloscopeSelectedKeys = ref<number[]>([]);
 const macros = ref<ekc.IMacroAction[][]>([[]]);
 const keyboardConfig = ref<ekc.KeyboardConfig>(new ekc.KeyboardConfig());
+// 统计信息属于设备读数，由 StatisticsPanel 通过 v-model 读写。
+const statistics = ref<ekc.IStatistics>(new ekc.KeyboardStatistics());
 
 const keyboardKeys = ref<KeyConfig[]>([]);
 const advancedKeys = ref<ekc.IAdvancedKey[]>([]);
@@ -76,7 +80,7 @@ const waitingForUpdate = ref(false);
 const savingConfiguration = ref(false);
 
 provide('keyboardContext', {
-  keyboardKeys, advancedKeys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection
+  keyboardKeys, advancedKeys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics
 });
 
 const latest_version = ref({ major: 0, minor: 1, patch: 0, info: "beta" });
@@ -125,7 +129,11 @@ const booleanMode = ref<'new' | 'toggle' | 'add' | 'subtract'>('toggle');
 const keyboardRenderRef = ref<any>(null);
 let subscribedController: SafeController | undefined;
 
-const handleUpdateData = (): void => { updateData(); };
+const handleUpdateData = (): void => {
+  updateData();
+  // 设备配置读取完成后，布局选项（分裂退格、分裂空格…）也从设备端恢复。
+  void layoutOptions.restore();
+};
 const handleUpdateDataStart = (): void => { waitingForUpdate.value = true; };
 const handleUpdateDataEnd = (): void => { waitingForUpdate.value = false; };
 const handleUpdateDataError = (event: Event): void => {
@@ -586,6 +594,7 @@ const menuOptions = computed(() => {
     opts.push({ label: t('main_tabs_debug'), key: 'DebugPanel' });
     opts.push({ label: t('main_tabs_oscilloscope'), key: 'OscilloscopePanel' });
   }
+  if (f.statistics_flag) opts.push({ label: t('main_tabs_statistics'), key: 'StatisticsPanel' });
   opts.push({ label: t('main_tabs_console'), key: 'ConsolePanel' });
   opts.push({ label: t('main_tabs_settings'), key: 'SettingsPanel' });
   if (f.bootloader.enable) {
@@ -626,6 +635,7 @@ const currentPanel = computed(() => {
     case 'DebugPanel': return DebugPanel;
     case 'SettingsPanel': return SettingsPanel;
     case 'OscilloscopePanel': return OscilloscopePanel;
+    case 'StatisticsPanel': return StatisticsPanel;
     case 'ConsolePanel': return ConsolePanel;
     case 'MacroPanel': return MacroPanel;
     case 'ScriptPanel': return ScriptPanel;
@@ -645,6 +655,10 @@ watch(layoutLabels, (newLabels) => {
     selectedIndices.value = new Array(newLabels.length).fill(0);
   }
 }, { immediate: true });
+
+// 布局选项（分裂退格、分裂空格…）存在设备端：连接后恢复，用户改动时写回。
+const layoutOptions = useLayoutOptionsSync({ labels: layoutLabels, indices: selectedIndices, controller });
+
 const displayLayerPage = computed({
   get: () => currentLayerIndex.value + 1,
   set: (val: number) => { 
@@ -907,6 +921,7 @@ const selectionMode = computed(() => {
                 v-model:oscilloscopeSelectedKeys="oscilloscopeSelectedKeys"
                 v-model:macros="macros"
                 v-model:keyboardConfig="keyboardConfig"
+                v-model:statistics="statistics"
                 :controller="controller"
                 :readme-markdown="readmeMarkdown"
                 :polling-rate="firmwareFeature.polling_rate"/>
