@@ -97,9 +97,21 @@ const handleKeyDown = (event: KeyboardEvent) => {
 
 const handleKeyUp = (event: KeyboardEvent) => {};
 
+/**
+ * 鼠标侧键：3 = 后退、4 = 前进。浏览器会把它们当成"网页前进/后退"的默认动作，
+ * 检测期间必须无条件拦掉，否则按一下就把页面导航走了。
+ */
+const isSideButton = (event: MouseEvent) => event.button === 3 || event.button === 4;
+
 const handleMouseDown = (event: MouseEvent) => {
-  if ((event.target as HTMLElement).closest('.clear-button')) return;
-  event.preventDefault(); 
+  if (isSideButton(event)) {
+    // 侧键不区分落点：检测区内任何位置都不允许触发导航，也不干扰应用自身的按钮
+    event.preventDefault();
+    event.stopPropagation();
+  } else {
+    if ((event.target as HTMLElement).closest('.clear-button')) return;
+    event.preventDefault();
+  }
   const code = mouseButtonMap[event.button];
   if (code !== undefined) {
     const displayNames: Record<number, string> = { 0: 'MouseLeft', 1: 'MouseRight', 2: 'MouseMiddle', 3: 'MouseForward', 4: 'MouseBackward' };
@@ -120,9 +132,22 @@ const handleWheel = (event: WheelEvent) => {
 };
 
 const handleMouseUp = (event: MouseEvent) => {
+  if (isSideButton(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   if ((event.target as HTMLElement).closest('button')) return;
   event.preventDefault();
 };
+
+/** 侧键产生的是 auxclick（不是 click），前进/后退的默认动作也在这里再拦一道。 */
+const handleAuxClick = (event: MouseEvent) => {
+  if (!isSideButton(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+
 const handleContextMenu = (event: Event) => { event.preventDefault(); };
 
 function clear() {
@@ -132,19 +157,22 @@ function clear() {
 }
 
 function handleMouseEnter() {
+  // 侧键的默认动作在浏览器/Electron 里可能早于冒泡阶段处理，这里统一用捕获阶段监听
   window.addEventListener('keydown', handleKeyDown);
   window.addEventListener('keyup', handleKeyUp);
-  window.addEventListener('mousedown', handleMouseDown);
-  window.addEventListener('mouseup', handleMouseUp);
-  window.addEventListener('contextmenu', handleContextMenu);
+  window.addEventListener('mousedown', handleMouseDown, true);
+  window.addEventListener('mouseup', handleMouseUp, true);
+  window.addEventListener('auxclick', handleAuxClick, true);
+  window.addEventListener('contextmenu', handleContextMenu, true);
 }
 
 function handleMouseLeave() {
   window.removeEventListener('keydown', handleKeyDown);
   window.removeEventListener('keyup', handleKeyUp);
-  window.removeEventListener('mousedown', handleMouseDown);
-  window.removeEventListener('mouseup', handleMouseUp);
-  window.removeEventListener('contextmenu', handleContextMenu);
+  window.removeEventListener('mousedown', handleMouseDown, true);
+  window.removeEventListener('mouseup', handleMouseUp, true);
+  window.removeEventListener('auxclick', handleAuxClick, true);
+  window.removeEventListener('contextmenu', handleContextMenu, true);
 }
 
 onBeforeUnmount(() => { handleMouseLeave(); });

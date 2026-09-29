@@ -6,7 +6,7 @@ import {useMainStore} from "@/store/main"
 import * as ekc from "emi-keyboard-controller";
 import { storeToRefs } from "pinia";
 import { NPopover, NButton} from 'naive-ui'
-import { DynamicKeyToKeyName, keyCodeToString, keyModeDisplayMap, rgbModeDisplayMap, rgbToHex } from "@/apis/utils";
+import { DynamicKeyToKeyName, keyCodeToString, keyModeDisplayMap, rgbModeDisplayMap, rgbToHex, oscilloscopeLineColors } from "@/apis/utils";
 import { formatCount, statisticsHeatColor } from "@/views/statistics/statistics";
 import PlainKey from "./PlainKey.vue";
 
@@ -43,6 +43,12 @@ const statisticsMode = computed(() => tabSelection.value === 'StatisticsPanel' &
 /** 触发次数最多的按键，用于把次数换算成热力强度。 */
 const statisticsHighest = computed(() => statisticsCounts.value.reduce(
   (max, count) => (Number.isFinite(count) && count > max ? count : max), 0));
+
+/** 示波器通道：该键在当前选择中的位置（0 起），未选中为 -1。 */
+const oscilloscopeChannel = computed(() => {
+  const index = Number(props.selectionIndex);
+  return Number.isInteger(index) && index >= 0 ? index : -1;
+});
 
 const labels = computed(() => {
   let labels = [...props.labels];
@@ -115,6 +121,15 @@ const labels = computed(() => {
       labels[6] = advancedKeys.value[props.id].state.toString();
       break;
     }
+    case "OscilloscopePanel": {
+      labels = labels.map(() => "");
+      // 与左侧普通按键保持一致：编号始终显示，被分析的按键在下方补通道号。
+      labels[0] = props.id.toString();
+      if (oscilloscopeChannel.value >= 0) {
+        labels[6] = `CH${oscilloscopeChannel.value + 1}`;
+      }
+      break;
+    }
     case "StatisticsPanel": {
       labels = labels.map(() => "");
       if (hasStatistics.value) {
@@ -143,6 +158,10 @@ const color = computed(() => {
     const theme: 'light' | 'dark' = store.themeName === 'light' ? 'light' : 'dark';
     return statisticsHeatColor(count / Math.max(1, statisticsHighest.value), store.themePrimaryColor, theme);
   }
+  // 示波器视图：正在分析的按键用对应通道的波形颜色，优先于 RGB 配置色。
+  if (tabSelection.value === 'OscilloscopePanel' && oscilloscopeChannel.value >= 0) {
+    return oscilloscopeLineColors[oscilloscopeChannel.value % oscilloscopeLineColors.length];
+  }
   if(rgbConfigs.value[props.id])
     return rgbToHex(rgbConfigs.value[props.id].rgb);
 })
@@ -158,6 +177,7 @@ const props = defineProps([
   "labels",
   "color",
   "selected",
+  "selectionIndex",
   "index",
   "id",
 ]);

@@ -7,7 +7,6 @@ import {
   NButton,
   NCard,
   NDataTable,
-  NEmpty,
   NFlex,
   NPopconfirm,
   NProgress,
@@ -21,7 +20,6 @@ import {
 import * as ekc from 'emi-keyboard-controller'
 import { keyCodeToString } from '@/apis/utils'
 import { useMainStore } from '@/store/main'
-import PlainKey from '@/components/PlainKey.vue'
 import {
   buildStatisticsRows,
   formatCount,
@@ -54,9 +52,8 @@ const props = defineProps<{
 
 interface KeyboardContext {
   keymap: Ref<number[][]>
-  advancedKeys: Ref<ekc.IAdvancedKey[]>
 }
-const { keymap, advancedKeys } = inject<KeyboardContext>('keyboardContext')!
+const { keymap } = inject<KeyboardContext>('keyboardContext')!
 
 const AUTO_REFRESH_INTERVAL_MS = 10000
 const RUNTIME_TICK_INTERVAL_MS = 1000
@@ -98,41 +95,6 @@ function describeKey(index: number): string {
 
 const tableRows = computed(() => rows.value.map(row => ({ ...row, name: describeKey(row.index) })))
 type TableRow = StatisticsRow & { name: string }
-
-// PlainKey 的按键边长为 54px（与 KeymapPanel 中的普通按键条一致）
-const NORMAL_KEY_SIZE = 54
-
-/**
- * 普通按键：keymap 中位于高级键之后、不在键盘布局里的按键（固件的 KEY_NUM 部分）。
- * 参照 KeymapPanel 的展示方式，用 PlainKey 横向排列，标签显示触发次数与键位名称。
- */
-const normalKeys = computed(() => {
-  const layer = keymap.value?.[0]
-  const advancedCount = advancedKeys.value?.length ?? 0
-  if (!layer || layer.length <= advancedCount) return []
-  const highest = Math.max(1, summary.value.maximum)
-  const theme: 'light' | 'dark' = themeName.value === 'light' ? 'light' : 'dark'
-  return layer.slice(advancedCount).map((_binding, offset) => {
-    const index = advancedCount + offset
-    const count = keyCounts.value[index] ?? 0
-    const name = describeKey(index)
-    const labels: string[] = []
-    labels[0] = formatCount(count)
-    labels[6] = name
-    return {
-      index,
-      count,
-      name,
-      labels,
-      tooltip: [
-        `ID: ${index}`,
-        name,
-        `${t('statistics_panel_column_count')}: ${formatCount(count, numberLocale.value)}`,
-      ],
-      color: count > 0 ? statisticsHeatColor(count / highest, themePrimaryColor.value, theme) : undefined,
-    }
-  })
-})
 
 const columns = computed<DataTableColumns<TableRow>>(() => {
   // 在 computed 内读取主题，主题切换时列定义（含热力图配色）会一起失效重算。
@@ -374,28 +336,7 @@ onBeforeUnmount(() => {
           <n-text depth="3" style="font-size: 12px;">{{ errorMessage }}</n-text>
         </n-alert>
 
-        <div v-if="!connected" class="statistics-empty">
-          <n-empty :description="t('statistics_panel_disconnected')" />
-        </div>
-
-        <div v-else class="statistics-body">
-          <!-- 普通按键：不在键盘布局中的按键，布局参照 KeymapPanel -->
-          <div v-if="normalKeys.length > 0" class="statistics-normal-keys">
-            <div class="statistics-normal-keys-scroll">
-              <div class="statistics-normal-keys-row" :style="{ width: `${NORMAL_KEY_SIZE * normalKeys.length}px` }">
-                <PlainKey
-                  v-for="(key, offset) in normalKeys"
-                  :key="key.index"
-                  :width="1"
-                  :height="1"
-                  :x="offset"
-                  :labels="key.labels"
-                  :color="key.color"
-                  :tooltip="key.tooltip"
-                />
-              </div>
-            </div>
-          </div>
+        <div class="statistics-body">
 
           <div class="statistics-workspace">
             <!-- 左侧：汇总数据（高度不足时使用 naive-ui 滚动条） -->
@@ -454,7 +395,6 @@ onBeforeUnmount(() => {
   border-radius: var(--n-border-radius, 3px);
 }
 .statistics-panel { height: 100%; }
-.statistics-empty { flex: 1; display: flex; align-items: center; justify-content: center; }
 .statistics-body {
   flex: 1;
   min-height: 0;
@@ -463,14 +403,6 @@ onBeforeUnmount(() => {
   gap: 12px;
   margin-top: 12px;
 }
-.statistics-normal-keys {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.statistics-normal-keys-scroll { flex: 1; min-width: 0; overflow-x: auto; }
-.statistics-normal-keys-row { position: relative; height: 54px; }
 .statistics-workspace {
   flex: 1;
   min-height: 0;

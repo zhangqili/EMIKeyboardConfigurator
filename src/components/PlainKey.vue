@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch, type CSSProperties } from "vue";
 import { NButton } from "naive-ui";
+import { useMainStore } from "@/store/main";
+
+const store = useMainStore();
 
 const props = defineProps([
   "x", "y", "width", "height", "rotationX", "rotationY", "rotationAngle",
-  "labels", "color", "selected", "tooltip",
+  "labels", "color", "selected", "tooltip", "animatePosition",
 ]);
 
 const emit = defineEmits(['click','mousedown', 'mouseenter', 'mouseup', 'mouseleave']);
@@ -83,7 +86,8 @@ const keycap_size = computed(() : CSSProperties => ({
   position: "absolute",
   left: usize.value * props.x + "px",
   top: usize.value * props.y + "px",
-  transition: 'all 0.5s ease'
+  // 键盘布局切换时需要位移动画；普通按键网格的位置完全由数据决定，传 false 关掉。
+  transition: props.animatePosition === false ? 'none' : 'all 0.5s ease'
 }));
 
 const shrinkOffset = computed(() => props.selected ? 6 : 0);
@@ -152,11 +156,14 @@ function adjustColor(color: string, amount: number) {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
+/** 键帽描边宽度：也是选中态的占位边框宽度，两者一致才不会在选中时发生位移。 */
+const BORDER_WIDTH = 2;
+
 const button_style = computed(() : any => {
   const styleObj: any = {
     height: "100%", width: "100%", "--n-padding": "0", "--n-border-radius": "0",
     outline: "none", transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)", "z-index": "1",
-    "border": "2px solid transparent", "background-clip": "padding-box", "box-sizing": "border-box" 
+    "border": `${BORDER_WIDTH}px solid transparent`, "background-clip": "padding-box", "box-sizing": "border-box" 
   };
 
   if (props.color) {
@@ -183,13 +190,13 @@ const button_style = computed(() : any => {
     styleObj["--n-text-color-focus"] = textColor;
     styleObj["--n-text-color-pressed"] = textColor;
 
-    styleObj["--n-border"] = `1px solid ${props.color}`;
+    styleObj["--n-border"] = `${BORDER_WIDTH}px solid ${props.color}`;
     styleObj["--n-border-hover"] = styleObj["--n-border"];
     styleObj["--n-border-focus"] = styleObj["--n-border"];
     styleObj["--n-border-pressed"] = styleObj["--n-border"];
 
     if (props.selected) {
-      styleObj["border"] = `2px solid ${textColor}`;
+      styleObj["border"] = `${BORDER_WIDTH}px solid ${textColor}`;
       styleObj["--n-border"] = "none";
       styleObj["--n-border-hover"] = "none";
       styleObj["--n-border-focus"] = "none";
@@ -199,7 +206,13 @@ const button_style = computed(() : any => {
   } else {
     // 默认按键逻辑
     styleObj["--n-color"] = "transparent";
-    styleObj["--n-border"] = "1px solid var(--n-border-color)";
+    styleObj["--n-border"] = `${BORDER_WIDTH}px solid var(--n-border-color)`;
+    // hover/focus/pressed 的描边 naive-ui 默认给的是「1px 主色」，而主色没有全局 CSS 变量，
+    // 这里用应用主题色按同一宽度重写，否则鼠标移上去时高亮描边会突然变细。
+    const highlightBorder = `${BORDER_WIDTH}px solid ${store.themePrimaryColor || "var(--n-border-color)"}`;
+    styleObj["--n-border-hover"] = highlightBorder;
+    styleObj["--n-border-focus"] = highlightBorder;
+    styleObj["--n-border-pressed"] = highlightBorder;
     styleObj["--n-color-focus"] = "transparent";
     
     // 对无色按键同样进行状态劫持
@@ -207,7 +220,7 @@ const button_style = computed(() : any => {
     styleObj["--n-color-pressed"] = isHovered.value ? "var(--n-border-color)" : "transparent";
 
     if (props.selected) {
-      styleObj["border"] = `2px solid var(--n-text-color)`;
+      styleObj["border"] = `${BORDER_WIDTH}px solid var(--n-text-color)`;
       styleObj["--n-border"] = "none";
       styleObj["--n-border-hover"] = "none";
       styleObj["--n-border-focus"] = "none";

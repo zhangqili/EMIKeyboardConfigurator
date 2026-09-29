@@ -347,7 +347,9 @@ const visibleKeys = computed(() => {
   <div style="display: grid; place-items: center; position: relative; height: 100%;">
 
     <n-card @mousedown="handleBackgroundMouseDown" 
-      style="width: max-content; cursor: crosshair;"
+      style="width: max-content; cursor: crosshair;
+        --n-padding-bottom: var(--key-panel-frame-y, 20px);
+        --n-padding-left: var(--key-panel-frame-x, 24px);"
       content-style="padding: 0px;" 
       :bordered="false"
     >
@@ -374,6 +376,7 @@ const visibleKeys = computed(() => {
                 :width="key.width" :height="key.height" :rotation-x="key.rotation_x" :rotation-y="key.rotation_y"
                 :rotation-angle="key.rotation_angle" :labels="key.labels" :id="key.id" :color="key.color" :index="index"
                 :selected="selectedKeys.includes(key.id)" 
+                :selection-index="selectedKeys.indexOf(key.id)"
                 
                 :style="{
                   opacity: (selectedKeys.length === 0 || selectedKeys.includes(key.id)) ? 1 : 0.25,

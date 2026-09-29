@@ -23,6 +23,7 @@ import ConsolePanel from "@/views/ConsolePanel.vue";
 import FirmwarePanel from "@/views/FirmwarePanel.vue";
 import StatisticsPanel from "@/views/StatisticsPanel.vue";
 import KeyboardRender from "@/components/KeyboardRender.vue";
+import NormalKeysCard from "@/components/NormalKeysCard.vue";
 import cloneDeep from "lodash/cloneDeep";
 import { setI18nLanguage } from "@/locales/i18n";
 import SmoothSpan from '@/components/SmoothSpan.vue';
@@ -120,6 +121,8 @@ const maxSplitSize = computed(() => (contentRealHeight.value + splitBuffer) + 'p
 const isDragging = ref(false);
 const enableTransition = ref(false);
 const keyboardContentRef = ref<HTMLElement | null>(null);
+/** 键盘渲染本体（不含左侧普通按键卡片），分屏高度按它的高度自动计算。 */
+const keyboardRenderHostRef = ref<HTMLElement | null>(null);
 const selectedKeys = ref<number[]>([]);
 let resizeObserver: ResizeObserver | null = null;
 const splitBuffer = 4;
@@ -182,7 +185,7 @@ onMounted(async () => {
           }
         }
       });
-      resizeObserver.observe(keyboardContentRef.value.firstElementChild as Element || keyboardContentRef.value);
+      resizeObserver.observe(keyboardRenderHostRef.value || keyboardContentRef.value);
     }
   }
 });
@@ -410,7 +413,11 @@ async function handleUpdateFileValue(_value: string, option: SelectOption) {
 }
 
 function applyToAllKeys() {
-  advancedKeys.value.forEach((item, index) => { applyToPressedKey(index); });
+  // 全部键位 = 高级键 + 不在键盘布局里的普通按键，也就是 keymap 的完整长度
+  const totalKeys = keymap.value?.[currentLayerIndex.value]?.length ?? advancedKeys.value.length;
+  for (let index = 0; index < totalKeys; index++) {
+    applyToPressedKey(index);
+  }
 }
 
 function applyToPressedKey(index: number) {
@@ -807,17 +814,26 @@ const selectionMode = computed(() => {
             <div style="height: 100%; position: relative; display: flex; flex-direction: column;">
               <div v-show="isDragging" style="position: absolute; inset: 0; z-index: 100; cursor: ns-resize;"></div>
               <n-scrollbar style="flex: 1; min-height: 0;" :style="{ pointerEvents: isDragging ? 'none' : 'auto' }" trigger="hover">
-                <div ref="keyboardContentRef" style="padding-bottom: 4px;">
-                  <KeyboardRender 
-                  ref="keyboardRenderRef"
-                  v-model:keys="keyboardKeys"
-                  v-model:selected-keys="selectedKeys"
-                  :mode="selectionMode"
-                  v-model:selected-indices="selectedIndices"
-                  @press="applyToPressedKey"
-                  @release="applyToReleasedKey"
-                  v-model:selection-tool="selectionTool" 
-                  v-model:boolean-mode="booleanMode" />
+                <div ref="keyboardContentRef" class="keyboard-content">
+                  <div class="keyboard-side-keys">
+                    <NormalKeysCard
+                      :max-height="contentRealHeight"
+                      :selected-keys="selectedKeys"
+                      @press="applyToPressedKey"
+                      @release="applyToReleasedKey" />
+                  </div>
+                  <div ref="keyboardRenderHostRef" class="keyboard-render-host">
+                    <KeyboardRender 
+                    ref="keyboardRenderRef"
+                    v-model:keys="keyboardKeys"
+                    v-model:selected-keys="selectedKeys"
+                    :mode="selectionMode"
+                    v-model:selected-indices="selectedIndices"
+                    @press="applyToPressedKey"
+                    @release="applyToReleasedKey"
+                    v-model:selection-tool="selectionTool" 
+                    v-model:boolean-mode="booleanMode" />
+                  </div>
                 </div>
               </n-scrollbar>
             </div>
@@ -985,6 +1001,33 @@ const selectionMode = computed(() => {
   -webkit-user-select: none;
   -moz-user-select: none;
   -ms-user-select: none;
+}
+/* 键盘渲染区：键盘始终居中，普通按键卡片贴在键盘左侧、不参与居中计算。 */
+.keyboard-content {
+  padding-bottom: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: 12px;
+  justify-content: center;
+  align-items: center;
+  /* 两块面板（键盘 / 普通按键）键位外框的宽高 */
+  --key-panel-frame-y: 10px;
+  --key-panel-frame-x: 12px;
+}
+.keyboard-side-keys {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+  /* 顶部与主按键区对齐（键盘本体仍在行内垂直居中） */
+  align-self: start;
+  /* 普通按键比键盘左侧的空白更宽时内部横向滚动，避免被窗口裁掉 */
+  max-width: 100%;
+  overflow-x: auto;
+}
+.keyboard-render-host {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
 }
 :deep(.n-layout-scroll-container) {
   display: flex;

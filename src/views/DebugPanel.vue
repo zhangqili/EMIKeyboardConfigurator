@@ -12,21 +12,9 @@ const { t } = useI18n();
 
 interface KeyboardContext {
   advancedKeys: Ref<ekc.IAdvancedKey[]>;
-  rgbConfigs: Ref<ekc.IRGBConfig[]>;
-  keymap: Ref<number[][]>;
-  dynamicKeys: Ref<ekc.IDynamicKey[]>;
-  currentLayerIndex: Ref<number>;
-  tabSelection: Ref<string | null>;
 }
 
-const { 
-  advancedKeys,
-  rgbConfigs, 
-  keymap, 
-  currentLayerIndex, 
-  tabSelection,
-  dynamicKeys
-} = inject<KeyboardContext>('keyboardContext')!;
+const { advancedKeys } = inject<KeyboardContext>('keyboardContext')!;
 
 // 手动非响应式获取初始配置，避免 watch 开销
 const debugSwitch = ref(false);
@@ -174,57 +162,9 @@ function emitCustomEvent()
     props.controller.emit(debugEvent.value, useKeymap.value)
 }
 
-function handleMouseDown(event : MouseEvent, index: number) {
-  if (event.buttons === 1) {
-    debugEvent.value.key_id = index;
-    debugEvent.value.event = 3;
-    props.controller.emit(debugEvent.value, useKeymap.value)
-  } else {
-
-  }
-}
-
-function handleMouseEnter(event : MouseEvent, index: number) {
-  if (event.buttons === 1) {
-    debugEvent.value.key_id = index;
-    debugEvent.value.event = 3;
-    props.controller.emit(debugEvent.value, useKeymap.value)
-  }
-}
-
-function handleMouseUp(event : MouseEvent, index: number) {
-  if (event.button !== 0) return;
-  debugEvent.value.key_id = index;
-  debugEvent.value.event = 1;
-  props.controller.emit(debugEvent.value, useKeymap.value)
-}
-
-function handleMouseLeave(event : MouseEvent, index: number) {
-  if (event.buttons === 1) {
-    debugEvent.value.key_id = index;
-    debugEvent.value.event = 1;
-    props.controller.emit(debugEvent.value, useKeymap.value)
-  }
-}
-
 </script>
 <template>
     <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow: hidden;">
-        
-        <n-flex vertical v-if="keymap != undefined && keymap.length>0 && keymap[0].length > advancedKeys.length" style="flex-shrink: 0; margin-bottom: 16px;">
-          <div class="keyboard no-select" style="height: 54px;">
-            <PlainKey v-for="(binding,index) in keymap[currentLayerIndex].slice(advancedKeys == undefined ? 0 : advancedKeys.length)"
-              @mousedown="(event : MouseEvent) => handleMouseDown(event, index + advancedKeys.length)"
-              @mouseenter="(event : MouseEvent) => handleMouseEnter(event, index + advancedKeys.length)"
-              @mouseup="(event : MouseEvent) => handleMouseUp(event, index + advancedKeys.length)"
-              @mouseleave="(event : MouseEvent) => handleMouseLeave(event, index + advancedKeys.length)"
-              :width="1" :height="1" :x=index
-              :labels="[(index + advancedKeys.length).toString()]" >
-                  
-            </PlainKey>
-          </div>
-        </n-flex>
-        
         <n-split direction="horizontal" :default-size="0.3" style="flex: 1; min-height: 0;">
           
           <template #1>

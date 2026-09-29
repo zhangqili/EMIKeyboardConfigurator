@@ -12,7 +12,7 @@ import { HeatmapChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, TitleComponent, TooltipComponent, GridComponent, LegendComponent, MarkAreaComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent } from 'echarts/components';
 import VChart from 'vue-echarts';
 import * as ekc from 'emi-keyboard-controller'
-import { KeyConfig } from '@/apis/utils';
+import { KeyConfig, oscilloscopeLineColors } from '@/apis/utils';
 import { calculateStats } from './oscilloscope/analysis';
 import {
     buildChartLayout,
@@ -681,7 +681,7 @@ const chartOption = shallowRef({
     ],
     series: []
 });
-const lineColors = ['#ff2291', '#ffd700', '#38538a', '#ff4637'];
+const lineColors = oscilloscopeLineColors;
 
 const selectedKeyLegend = computed(() => {
     return oscilloscopeSelectedKeys.value.map((id, index) => ({

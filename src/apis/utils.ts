@@ -3,6 +3,9 @@ import * as kle from "@ijprest/kle-serial";
 import createMqjsCompiler from '@/wasm/mqjs_wasm';
 import wasmBinaryUrl from '@/wasm/mqjs_wasm.wasm?url';
 
+/** 示波器波形配色，顺序即通道顺序（最多同时分析 4 个按键）。 */
+export const oscilloscopeLineColors = ['#ff2291', '#ffd700', '#38538a', '#ff4637'];
+
 export const keyboardEventToHidCodeMap: Record<string, number> = {
   // 字母键
   KeyA: 0x04,
