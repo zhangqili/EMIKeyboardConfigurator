@@ -127,6 +127,7 @@ Every controller implements `IKeyboardController`. Constructors populate a model
 | Macros | `get_macros()` / `set_macros()` | `IMacroAction[][]`; each action contains a delay and a `KeyboardKeyEvent`. |
 | Scripts | `get_script_source()`, `get_script_bytecode()` / matching setters | Availability is determined by `get_feature().script_level`. |
 | Configuration profiles | `get_profile_num()`, `get_profile_index()`, `set_profile_index()` | The available number depends on the firmware and controller. |
+| Statistics | `get_statistics()`, `read_statistics()` / `write_statistics()`, `reset_statistics()` | `IStatistics`: total runtime in milliseconds plus one press counter per key index. `set_statistics()` only updates the cache. Optional per model — availability is determined by `get_feature().statistics_flag`. |
 | Layout and product information | `get_layout_json()`, `get_layout_labels()`, `get_readme_markdown()` | Used by configurators to render the layout, optional layout labels, and product information. |
 
 Common operations include:
@@ -137,7 +138,7 @@ Common operations include:
 - `calibrate()`, `system_reset()`, `factory_reset()`, and `enter_bootloader()`: send the corresponding firmware commands. Present a confirmation UI according to the product firmware's capabilities before calling them.
 - `detect_bootloader(silent)`: returns authorized or user-selected USB devices exposing the model's configured standard DFU interface. Pass the returned `USBDevice` to the exported WebUSB DFU wrapper for upload/download operations.
 
-Supported features vary by model. Before sending scripts, RGB settings, profile changes, or debug requests, inspect `get_feature()` and the model's default data sizes. Do not treat a key count, layer count, or macro count from one model as a universal value.
+Supported features vary by model. Before sending scripts, RGB settings, statistics writes, profile changes, or debug requests, inspect `get_feature()` and the model's default data sizes. Do not treat a key count, layer count, or macro count from one model as a universal value.
 
 ## Events
 
@@ -149,6 +150,7 @@ Controllers extend `EventTarget`. Register listeners before `connect()` to avoid
 | `updateData` | None | Automatic loading is complete and the local cache is ready to render. |
 | `updateDebugData` | `{ tick, updated_keys }` | A debug request completed; provides the sample tick and updated advanced-key indices. |
 | `consoleData` | `{ text, data }` | A firmware Console-channel message. `text` is UTF-8-decoded text and `data` is the raw `Uint8Array`. |
+| `updateStatistics` | None | The controller cache was replaced by a statistics read, write, or reset. |
 | `deviceDisconnected` | None | The browser reported that the active HID device was physically disconnected. |
 
 For example, after `updateDebugData`, a debug panel can read the relevant items from `get_advanced_keys()` again. The event only identifies the updated indices; the controller cache already holds the updated state.

@@ -482,10 +482,12 @@ function applyToPressedKey(index: number) {
       }
       break;
     case "OscilloscopePanel":
-      const currentKeys = [...oscilloscopeSelectedKeys.value];
-      if (!currentKeys.includes(id)) {
-        currentKeys.push(id);
-        if (currentKeys.length > 4) currentKeys.shift(); 
+      // 点击已选中的按键时取消选择，未选中则加入（最多同时分析 4 个按键）
+      if (oscilloscopeSelectedKeys.value.includes(id)) {
+        oscilloscopeSelectedKeys.value = oscilloscopeSelectedKeys.value.filter(k => k !== id);
+      } else {
+        const currentKeys = [...oscilloscopeSelectedKeys.value];
+        if (currentKeys.length < 4) currentKeys.push(id); 
         oscilloscopeSelectedKeys.value = currentKeys;
       }
       break;

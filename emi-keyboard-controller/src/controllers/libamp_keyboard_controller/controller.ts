@@ -1,4 +1,4 @@
-import { DynamicKey, DynamicKeyModTap, DynamicKeyMutex, DynamicKeyStroke4x4, DynamicKeyToggleKey, DynamicKeyType, IDynamicKey, KeyboardController, getEMIPathIdentifier, KeyboardKeycode, IAdvancedKey, IRGBBaseConfig, IRGBConfig, FirmwareVersion, MacroAction, IMacroAction, IFeature, Feature, ScriptLevel, Keycode, KeyboardKeyEvent, KeyboardConfigCode, BootloaderFeature} from "./../../interface";
+import { DynamicKey, DynamicKeyModTap, DynamicKeyMutex, DynamicKeyStroke4x4, DynamicKeyToggleKey, DynamicKeyType, IDynamicKey, KeyboardController, getEMIPathIdentifier, KeyboardKeycode, IAdvancedKey, IRGBBaseConfig, IRGBConfig, FirmwareVersion, MacroAction, IMacroAction, IFeature, Feature, ScriptLevel, Keycode, KeyboardKeyEvent, KeyboardConfigCode, BootloaderFeature, IStatistics, KeyboardStatistics, normalizeStatistics} from "./../../interface";
 import semver, { SemVer } from 'semver';
 
 enum PacketCode {
@@ -25,6 +25,8 @@ enum PacketData {
   PacketDataFeature = 0x0B,
   PacketDataScriptSource = 0x0C,
   PacketDataScriptBytecode = 0x0D,
+  PacketDataRecord = 0x0E,
+  PacketDataLayoutOptions = 0x0F,
 };
 enum PacketEventFlag {
   PacketEventNoEvent = 0x00,
@@ -43,6 +45,21 @@ const DEBUG_ITEM_SIZE = 10;
 const DEBUG_KEYS_PER_PACKET = 5;
 const DEBUG_SUBSCRIBE_BASE = DEBUG_PACKET_HEADER_SIZE;
 const LARGE_PAYLOAD_BASE = 10; // code(1)+id(1)+type(1)+sub_cmd(1)+offset(4)+length(2)
+// LAYOUT_OPTIONS 包：code(1)+id(1)+type(1)+layout_options(8)
+// 固件把该字段当作不透明的 8 字节（PacketLayoutOptions.layout_options），
+// 位的含义由上位机定义，见 src/layoutOptions.ts。
+const LAYOUT_OPTIONS_OFFSET = 3;
+// RECORD 包（统计信息）：code(1)+id(1)+type(1)+sub_cmd(1)+length(2)+{key_index(2)+count(4)}[length]
+const RECORD_KEY_COUNT_HEADER_SIZE = 6;
+const RECORD_KEY_COUNT_ENTRY_SIZE = 6;
+const RECORD_KEY_COUNT_MAX_ENTRIES = Math.floor((REPORT_SIZE - RECORD_KEY_COUNT_HEADER_SIZE) / RECORD_KEY_COUNT_ENTRY_SIZE);
+const RECORD_RUNTIME_OFFSET = 4;
+const MAX_STATISTICS_KEYS = 256;
+
+enum RecordSubCommand {
+  RecordSubCommandRuntime = 0x00,
+  RecordSubCommandKeyCount = 0x01,
+}
 
 interface PendingTransaction {
     resolve: (packet: Uint8Array) => void;
@@ -141,6 +158,100 @@ export class RequestQueue {
     }
 }
 
+interface KeyCountEntry {
+    key_index: number;
+    count: number;
+}
+
+/** 把 total 个按键索引切成能放进单个 64 字节 Report 的分页（每包最多 9 项）。 */
+function paginateKeyIndices(total: number, pageSize: number = RECORD_KEY_COUNT_MAX_ENTRIES): number[][] {
+    if (!Number.isFinite(total) || total <= 0) {
+        return [];
+    }
+    const size = Math.max(1, Math.floor(pageSize));
+    const count = Math.floor(total);
+    const pages: number[][] = [];
+    for (let start = 0; start < count; start += size) {
+        const length = Math.min(size, count - start);
+        pages.push(Array.from({ length }, (_, offset) => start + offset));
+    }
+    return pages;
+}
+
+/** 写入 key count 包的 length 与 { key_index, count } 条目；code/id/type/sub_cmd 由调用方填写。 */
+function encodeKeyCountEntries(packet: Uint8Array, entries: readonly KeyCountEntry[]): number {
+    if (entries.length > RECORD_KEY_COUNT_MAX_ENTRIES) {
+        throw new RangeError(`A key count packet holds at most ${RECORD_KEY_COUNT_MAX_ENTRIES} entries, got ${entries.length}`);
+    }
+    if (packet.byteLength < RECORD_KEY_COUNT_HEADER_SIZE + entries.length * RECORD_KEY_COUNT_ENTRY_SIZE) {
+        throw new RangeError(`Packet of ${packet.byteLength} bytes is too small for ${entries.length} key count entries`);
+    }
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+    view.setUint16(4, entries.length, true);
+    entries.forEach((entry, index) => {
+        const offset = RECORD_KEY_COUNT_HEADER_SIZE + index * RECORD_KEY_COUNT_ENTRY_SIZE;
+        view.setUint16(offset, entry.key_index & 0xFFFF, true);
+        view.setUint32(offset + 2, entry.count >>> 0, true);
+    });
+    return entries.length;
+}
+
+/** 按包内 length 字段解析 key count 包的条目。 */
+function decodeKeyCountEntries(packet: Uint8Array): KeyCountEntry[] {
+    if (packet.byteLength < RECORD_KEY_COUNT_HEADER_SIZE) {
+        return [];
+    }
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+    const length = Math.min(
+        view.getUint16(4, true),
+        Math.floor((packet.byteLength - RECORD_KEY_COUNT_HEADER_SIZE) / RECORD_KEY_COUNT_ENTRY_SIZE),
+    );
+    const entries: KeyCountEntry[] = [];
+    for (let index = 0; index < length; index++) {
+        const offset = RECORD_KEY_COUNT_HEADER_SIZE + index * RECORD_KEY_COUNT_ENTRY_SIZE;
+        entries.push({
+            key_index: view.getUint16(offset, true),
+            count: view.getUint32(offset + 2, true),
+        });
+    }
+    return entries;
+}
+
+/** 写入 uint64 运行时长（毫秒）。 */
+function encodeRuntime(packet: Uint8Array, runtime: number): void {
+    if (packet.byteLength < RECORD_RUNTIME_OFFSET + 8) {
+        throw new RangeError(`Packet of ${packet.byteLength} bytes is too small for a runtime`);
+    }
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+    const milliseconds = Number.isFinite(runtime) ? Math.max(0, Math.floor(runtime)) : 0;
+    view.setUint32(RECORD_RUNTIME_OFFSET, milliseconds >>> 0, true);
+    view.setUint32(RECORD_RUNTIME_OFFSET + 4, Math.floor(milliseconds / 0x100000000) >>> 0, true);
+}
+
+/** 读取 uint64 运行时长（毫秒）。 */
+function decodeRuntime(packet: Uint8Array): number {
+    if (packet.byteLength < RECORD_RUNTIME_OFFSET + 8) {
+        return 0;
+    }
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+    const low = view.getUint32(RECORD_RUNTIME_OFFSET, true);
+    const high = view.getUint32(RECORD_RUNTIME_OFFSET + 4, true);
+    return high * 0x100000000 + low;
+}
+
+/**
+ * 把条目合并到按 key_index 排列的计数数组。
+ * 越界条目会被忽略：固件不校验 GET 请求的索引，主机必须自行限制范围。
+ */
+function mergeKeyCounts(keyCounts: number[], entries: readonly KeyCountEntry[]): number[] {
+    for (const entry of entries) {
+        if (entry.key_index < keyCounts.length) {
+            keyCounts[entry.key_index] = entry.count;
+        }
+    }
+    return keyCounts;
+}
+
 export class LibampKeyboardController extends KeyboardController {
     device: HIDDevice | undefined;
     private handleInputReport: (event: HIDInputReportEvent) => void;
@@ -165,10 +276,14 @@ export class LibampKeyboardController extends KeyboardController {
         advanced_key_flag: true,
         rgb_flag: false,
         polling_rate: 1000,
+        // RECORD 包（统计信息）是可选能力：固件需要开启 COUNTER_ENABLE /
+        // RECORD_PERSIST_ENABLE 才有数据，因此默认关闭，由对应型号的控制器显式启用。
+        statistics_flag: false,
         bootloader: new BootloaderFeature(true),
     };
     script_source : string = "";
     script_bytecode : Uint8Array = new Uint8Array();
+    statistics : IStatistics = new KeyboardStatistics();
 
     constructor() {
         super();
@@ -620,6 +735,9 @@ export class LibampKeyboardController extends KeyboardController {
             case PacketData.PacketDataFeature:
                 this.packet_process_feature(buf);
                 break;
+            case PacketData.PacketDataRecord:
+                this.packet_process_statistics(buf);
+                break;
             default:
                 break;
             }
@@ -1057,6 +1175,36 @@ export class LibampKeyboardController extends KeyboardController {
             let script_support = dataView.getUint8(11);
         }
     }
+    /**
+     * 解析 RECORD 回包（统计信息）。固件按 sub_cmd 区分运行时长与按键计数，
+     * 按键计数包只包含请求中列出的按键，因此按 key_index 合并到缓存中。
+     */
+    packet_process_statistics(buf: Uint8Array) {
+        if (buf[0] !== PacketCode.PacketCodeGet || buf.byteLength < 4) {
+            return;
+        }
+        switch (buf[3]) {
+            case RecordSubCommand.RecordSubCommandRuntime:
+                this.statistics = new KeyboardStatistics({
+                    runtime: decodeRuntime(buf),
+                    key_counts: this.statistics.key_counts,
+                });
+                break;
+            case RecordSubCommand.RecordSubCommandKeyCount: {
+                const key_counts = this.statistics.key_counts.length > 0
+                    ? [...this.statistics.key_counts]
+                    : new Array<number>(this.get_statistics_key_count()).fill(0);
+                mergeKeyCounts(key_counts, decodeKeyCountEntries(buf));
+                this.statistics = new KeyboardStatistics({
+                    runtime: this.statistics.runtime,
+                    key_counts,
+                });
+                break;
+            }
+            default:
+                break;
+        }
+    }
     packet_process_macro(buf: Uint8Array) {
         const dataView = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
         const code = buf[0];
@@ -1233,6 +1381,17 @@ export class LibampKeyboardController extends KeyboardController {
             if (this.feature.script_level != ScriptLevel.Disable) {
                 await this.read_script_source(session);
                 await this.read_script_bytecode(session);
+            }
+            if (this.feature.statistics_flag) {
+                // 统计信息不是配置的一部分：旧固件若不回应该包，不应中断整个配置加载。
+                try {
+                    await this.read_statistics(session);
+                } catch (e) {
+                    if (session.isCancelled()) {
+                        throw e;
+                    }
+                    console.warn("Statistics are not available on this firmware:", e);
+                }
             }
         } catch (e) {
             if (session.isCancelled()) {
@@ -1679,6 +1838,105 @@ export class LibampKeyboardController extends KeyboardController {
         console.log("Macros read complete");
     }
 
+    get_statistics(): IStatistics {
+        return this.statistics;
+    }
+
+    set_statistics(statistics: IStatistics): void {
+        this.statistics = normalizeStatistics(statistics);
+    }
+
+    /**
+     * 与键盘键位一一对应的按键数量。keymap 的长度即为固件的 TOTAL_KEY_NUM
+     * （ADVANCED_KEY_NUM + KEY_NUM），统计计数也按该索引排列。
+     */
+    get_statistics_key_count(): number {
+        const keymap = this.keymap;
+        const layer_length = Array.isArray(keymap) && keymap.length > 0 && Array.isArray(keymap[0])
+            ? keymap[0].length
+            : 0;
+        const fallback = Array.isArray(this.advanced_keys) ? this.advanced_keys.length : 0;
+        // 固件在 GET 时不校验索引，因此这里必须限制在可写范围内的键位。
+        return Math.min(MAX_STATISTICS_KEYS, layer_length > 0 ? layer_length : fallback);
+    }
+
+    private buildStatisticsPacket(code: number, subCommand: number): Uint8Array {
+        const packet = new Uint8Array(REPORT_SIZE);
+        packet[0] = code;
+        packet[2] = PacketData.PacketDataRecord;
+        packet[3] = subCommand;
+        return packet;
+    }
+
+    /** 读取设备的总运行时长（毫秒）。 */
+    async read_runtime(session?: TransactionSession): Promise<number> {
+        const packet = this.buildStatisticsPacket(PacketCode.PacketCodeGet, RecordSubCommand.RecordSubCommandRuntime);
+        let runtime = 0;
+        await this.enqueueCommand(packet, 200, (response) => {
+            runtime = decodeRuntime(response);
+        }, session);
+        return runtime;
+    }
+
+    /** 分页读取所有按键的触发次数，返回按 key_index 排列的数组。 */
+    async read_key_counts(session?: TransactionSession): Promise<number[]> {
+        const key_count = this.get_statistics_key_count();
+        const key_counts = new Array<number>(key_count).fill(0);
+        for (const page of paginateKeyIndices(key_count)) {
+            const packet = this.buildStatisticsPacket(PacketCode.PacketCodeGet, RecordSubCommand.RecordSubCommandKeyCount);
+            encodeKeyCountEntries(packet, page.map(key_index => ({ key_index, count: 0 })));
+            await this.enqueueCommand(packet, 200, (response) => {
+                mergeKeyCounts(key_counts, decodeKeyCountEntries(response));
+            }, session);
+        }
+        return key_counts;
+    }
+
+    /** 读取并缓存运行时长与按键计数。 */
+    async read_statistics(session?: TransactionSession): Promise<IStatistics> {
+        const key_counts = await this.read_key_counts(session);
+        const runtime = await this.read_runtime(session);
+        this.statistics = new KeyboardStatistics({ runtime, key_counts });
+        this.dispatchEvent(new Event('updateStatistics'));
+        return this.statistics;
+    }
+
+    /** 写入总运行时长（毫秒）。固件会以当前 tick 为基准重新计算。 */
+    async write_runtime(runtime: number, session?: TransactionSession): Promise<void> {
+        const packet = this.buildStatisticsPacket(PacketCode.PacketCodeSet, RecordSubCommand.RecordSubCommandRuntime);
+        encodeRuntime(packet, runtime);
+        // 固件在 SET 后会立刻写入文件系统，超时时间需要放宽。
+        await this.enqueueCommand(packet, 1000, undefined, session);
+    }
+
+    /** 覆写按键计数；未在数组中出现的键位写入 0。 */
+    async write_key_counts(key_counts: number[], session?: TransactionSession): Promise<void> {
+        const key_count = Math.max(this.get_statistics_key_count(), key_counts.length);
+        for (const page of paginateKeyIndices(Math.min(key_count, MAX_STATISTICS_KEYS))) {
+            const packet = this.buildStatisticsPacket(PacketCode.PacketCodeSet, RecordSubCommand.RecordSubCommandKeyCount);
+            encodeKeyCountEntries(packet, page.map(key_index => ({
+                key_index,
+                count: key_counts[key_index] ?? 0,
+            })));
+            await this.enqueueCommand(packet, 1000, undefined, session);
+        }
+    }
+
+    /** 写入运行时长与按键计数，并同步本地缓存。 */
+    async write_statistics(statistics: IStatistics, session?: TransactionSession): Promise<void> {
+        const next = normalizeStatistics(statistics);
+        await this.write_key_counts(next.key_counts, session);
+        await this.write_runtime(next.runtime, session);
+        this.statistics = next;
+        this.dispatchEvent(new Event('updateStatistics'));
+    }
+
+    /** 清零运行时长与所有按键计数。 */
+    async reset_statistics(session?: TransactionSession): Promise<void> {
+        const key_counts = new Array<number>(this.get_statistics_key_count()).fill(0);
+        await this.write_statistics(new KeyboardStatistics({ runtime: 0, key_counts }), session);
+    }
+
     async write_config(session: TransactionSession) {
         this.txBuffer.fill(0);
         this.txBuffer[0] = PacketCode.PacketCodeSet;
@@ -1778,6 +2036,46 @@ export class LibampKeyboardController extends KeyboardController {
     
     get_firmware_version() {
         return this.firmware_version;
+    }
+
+    /**
+     * 读取设备上保存的布局选项（layout options）。
+     *
+     * 固件把 8 字节原样存成一个文件，字段含义由上位机定义，因此这里只做
+     * 64 位小端编解码，不解释具体分组的含义。
+     *
+     * 固件对未知 type 的 SET/GET 包同样会原样回显（packet_process_buffer 在
+     * 内层 switch 之后无条件 push RESPONSE），所以不支持该包的旧固件不会超时，
+     * 而是回显上位机发去的全 0 —— 恰好等于"全部使用默认装配"。
+     */
+    async get_layout_options(): Promise<bigint | null> {
+        this.txBuffer.fill(0);
+        this.txBuffer[0] = PacketCode.PacketCodeGet;
+        this.txBuffer[2] = PacketData.PacketDataLayoutOptions;
+
+        let value: bigint | null = null;
+        try {
+            await this.enqueueCommand(this.txBuffer, 200, (packet) => {
+                value = new DataView(packet.buffer, packet.byteOffset, packet.byteLength)
+                    .getBigUint64(LAYOUT_OPTIONS_OFFSET, true);
+            });
+        } catch (e) {
+            // 页面加载/切换设备时通常尚未连接，读取失败属于预期情况，只留调试日志
+            console.debug("Failed to get layout options", e);
+            return null;
+        }
+        return value;
+    }
+
+    /** 把布局选项写入设备（固件同步落盘，无回显之外的确认）。 */
+    async set_layout_options(options: bigint): Promise<void> {
+        this.txBuffer.fill(0);
+        this.txBuffer[0] = PacketCode.PacketCodeSet;
+        this.txBuffer[2] = PacketData.PacketDataLayoutOptions;
+        new DataView(this.txBuffer.buffer, this.txBuffer.byteOffset, this.txBuffer.byteLength)
+            .setBigUint64(LAYOUT_OPTIONS_OFFSET, options, true);
+
+        await this.enqueueCommand(this.txBuffer, 200);
     }
 
     get_macros(): IMacroAction[][] {

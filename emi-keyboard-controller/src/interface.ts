@@ -858,6 +858,7 @@ export interface IFeature {
     rgb_flag : boolean;
     script_level : ScriptLevel;
     polling_rate : number;
+    statistics_flag : boolean;
     bootloader : BootloaderFeature;
 }
 
@@ -866,7 +867,138 @@ export class Feature implements IFeature {
     advanced_key_flag: boolean = false;
     rgb_flag: boolean = false;
     polling_rate: number = 1000;
+    statistics_flag: boolean = false;
     bootloader: BootloaderFeature = new BootloaderFeature(false);
+}
+
+/**
+ * Usage statistics reported by the `PACKET_DATA_RECORD` packet.
+ *
+ * Firmware gates the data behind `RECORD_PERSIST_ENABLE` (total runtime) and
+ * `COUNTER_ENABLE` (per-key press counters); a device without those options
+ * answers with zeros instead of failing.
+ */
+export interface IStatistics {
+    /** Total powered-on time in milliseconds. */
+    runtime: number;
+    /** Press counter per key index; the index is the key id used by keymap/debug packets. */
+    key_counts: number[];
+}
+
+export class KeyboardStatistics implements IStatistics {
+    runtime: number;
+    key_counts: number[];
+
+    constructor(statistics: Partial<IStatistics> = {}) {
+        this.runtime = statistics.runtime ?? 0;
+        this.key_counts = statistics.key_counts ? [...statistics.key_counts] : [];
+    }
+}
+
+export function normalizeStatistics(statistics: Partial<IStatistics> & { key_counts?: ArrayLike<number> } = {}): KeyboardStatistics {
+    const key_counts: number[] = [];
+    if (statistics.key_counts) {
+        for (let index = 0; index < statistics.key_counts.length; index++) {
+            key_counts.push(Number(statistics.key_counts[index]) || 0);
+        }
+    }
+    return new KeyboardStatistics({
+        runtime: Number(statistics.runtime) || 0,
+        key_counts,
+    });
+}
+
+/*
+ * KLE "layout option"（装配选项）与设备端 64 位字段之间的编解码。
+ *
+ * 一块键盘的同一个物理位置可能有多种装配（分裂 Backspace、7u 空格…）。kle.Key.labels[8]
+ * 用 "<groupId>,<optionId>" 标注变体，KeyboardRender 只绘制 optionId 等于当前选择的那种。
+ *
+ * 固件侧 PacketLayoutOptions.layout_options 是一个**不透明**的 uint64_t：固件只负责把它
+ * 存成文件、读回来，不解释含义。因此位的分配完全由上位机定义，改编码不需要动固件：
+ *
+ *   - 每 4 bit 表示一个 layout group 的选择，最多 16 组（4 × 16 = 64 bit）
+ *   - 组 i 占用 bit [4i, 4i+3]，即最低 4 位是 group 0
+ *   - 传输时按小端 64 位整数（与固件的 RISC-V 小端一致）
+ *
+ * 每组 4 bit 而非 2 bit，是为了避免"某个组出现第 5 个选项"时溢出：现有设备的组最多 4 个
+ * 选项，而 16 组的容量远超任何真实键盘（目前观察到的最多 4 组）。
+ */
+
+/** 每个 layout group 占用的位数。 */
+export const LAYOUT_OPTION_BITS = 4;
+/** 64 位字段能容纳的 layout group 数量上限。 */
+export const MAX_LAYOUT_GROUPS = 64 / LAYOUT_OPTION_BITS;
+/** 单个 group 能表示的最大选项下标。 */
+export const MAX_LAYOUT_OPTION_INDEX = (1 << LAYOUT_OPTION_BITS) - 1;
+
+/**
+ * 选择器对某个分组能产生的最大选项下标。
+ *
+ * 单标签分组只提供"非默认"这一个开关（0=默认，1=非默认），多标签分组则从 0 开始枚举。
+ * 这条规则必须与 LayoutSubSelector 的 handleClick 保持一致，否则会出现"选得中但存不下"。
+ */
+export function maxLayoutOptionIndex(labels: readonly string[]): number {
+    if (labels.length === 0) return 0;
+    return labels.length > 1 ? labels.length - 1 : 1;
+}
+
+/** 把每组的选中下标打包成设备端的 64 位字段。 */
+export function encodeLayoutOptions(indices: readonly number[]): bigint {
+    let value = 0n;
+    const groupCount = Math.min(indices.length, MAX_LAYOUT_GROUPS);
+    for (let groupId = 0; groupId < groupCount; groupId++) {
+        const index = indices[groupId];
+        // 非法或越界的一律按"默认装配"落盘，避免把垃圾写进设备。
+        const safe = Number.isInteger(index) && index >= 0 && index <= MAX_LAYOUT_OPTION_INDEX ? index : 0;
+        value |= BigInt(safe) << BigInt(groupId * LAYOUT_OPTION_BITS);
+    }
+    return value;
+}
+
+/** 从设备端的 64 位字段取出前 groupCount 个分组的原始下标（尚未按标签裁剪）。 */
+export function decodeLayoutOptions(value: bigint, groupCount: number): number[] {
+    const count = Math.min(Math.max(groupCount, 0), MAX_LAYOUT_GROUPS);
+    const mask = BigInt(MAX_LAYOUT_OPTION_INDEX);
+    const result: number[] = [];
+    for (let groupId = 0; groupId < count; groupId++) {
+        result.push(Number((value >> BigInt(groupId * LAYOUT_OPTION_BITS)) & mask));
+    }
+    return result;
+}
+
+/**
+ * 按当前布局裁剪设备返回的下标。
+ *
+ * 设备上的值可能来自另一版固件或另一块板子，因此下标可能超出当前标签能选的范围；
+ * 越界的分组退回默认装配（0），而不是渲染出不存在的按键。
+ */
+export function normalizeLayoutIndices(
+    labels: readonly (readonly string[])[] | undefined,
+    saved: readonly number[] | undefined,
+): number[] {
+    if (!labels) return [];
+    return labels.map((groupLabels, groupId) => {
+        const value = saved?.[groupId];
+        if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= maxLayoutOptionIndex(groupLabels)) {
+            return value;
+        }
+        return 0;
+    });
+}
+
+/**
+ * 得到一组可直接绑定到选择器的下标。
+ *
+ * deviceValue 为 null 表示该型号没有设备端存储（或读取失败），此时全部使用默认装配。
+ */
+export function applyLayoutOptions(
+    labels: readonly (readonly string[])[] | undefined,
+    deviceValue: bigint | null,
+): number[] {
+    if (!labels) return [];
+    const saved = deviceValue === null ? undefined : decodeLayoutOptions(deviceValue, labels.length);
+    return normalizeLayoutIndices(labels, saved);
 }
 
 
@@ -968,9 +1100,20 @@ export interface IKeyboardController{
     get_profile_index(): number;
     set_profile_index(index: number) : void;
     get_layout_labels(): string[][];
+    /**
+     * 设备端保存的布局选项（不透明 64 位，位编码由上位机定义）。
+     * 返回 null 表示该型号不支持设备端持久化。
+     */
+    get_layout_options(): Promise<bigint | null>;
+    set_layout_options(options: bigint): Promise<void>;
     get_firmware_version() : FirmwareVersion;
     get_macros(): IMacroAction[][];
     set_macros(macros : IMacroAction[][]) : void;
+    get_statistics(): IStatistics;
+    set_statistics(statistics: IStatistics): void;
+    read_statistics(): Promise<IStatistics>;
+    write_statistics(statistics: IStatistics): Promise<void>;
+    reset_statistics(): Promise<void>;
     get_script_source(): string;
     set_script_source(script : string) : void;
     get_script_bytecode(): Uint8Array;
@@ -1001,6 +1144,7 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
     config_index!: number;
     path : string;
     config : KeyboardConfig;
+    statistics : IStatistics = new KeyboardStatistics();
     private listeners: { [key: string]: EventListener[] } = {};
 
     constructor() {
@@ -1052,6 +1196,21 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
     }
     set_macros(macros: IMacroAction[][]): void {
         
+    }
+    get_statistics(): IStatistics {
+        return this.statistics;
+    }
+    set_statistics(statistics: IStatistics): void {
+        this.statistics = normalizeStatistics(statistics);
+    }
+    async read_statistics(): Promise<IStatistics> {
+        return this.statistics;
+    }
+    async write_statistics(statistics: IStatistics): Promise<void> {
+        this.set_statistics(statistics);
+    }
+    async reset_statistics(): Promise<void> {
+        await this.write_statistics(new KeyboardStatistics({ key_counts: this.get_statistics().key_counts.map(() => 0) }));
     }
     // 添加事件监听
     addEventListener(type: string, listener: EventListener): void {
@@ -1161,6 +1320,7 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
         this.rgb_configs = [];
         this.keymap = [];
         this.dynamic_keys = [];
+        this.statistics = new KeyboardStatistics();
         this.config_index = 0;
     }
     fetch() : void
@@ -1216,6 +1376,13 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
     }
     get_layout_labels(): string[][] {
         return [[]];
+    }
+    /** 默认型号没有设备端布局选项存储，返回 null 让调用方退化为默认装配。 */
+    async get_layout_options(): Promise<bigint | null> {
+        return null;
+    }
+    async set_layout_options(options: bigint): Promise<void> {
+        void options;
     }
     get_firmware_version(): FirmwareVersion {
         return { major: 0, minor: 0, patch: 0, info: "" }

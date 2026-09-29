@@ -18,6 +18,8 @@ export class OholeoKeyboardV2Controller extends LibampKeyboardController {
         this.feature.rgb_flag = true;
         this.feature.script_level = ScriptLevel.JIT;
         this.feature.polling_rate = 8000;
+        // 固件开启 COUNTER_ENABLE 与 RECORD_PERSIST_ENABLE，支持读取使用统计
+        this.feature.statistics_flag = true;
         this.feature.bootloader = new BootloaderFeature(true);
         this.feature.bootloader.enable = true;
         this.feature.bootloader.download = true;

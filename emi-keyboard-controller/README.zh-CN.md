@@ -125,6 +125,7 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 | 宏 | `get_macros()` / `set_macros()` | `IMacroAction[][]`，每个动作含延时和 `KeyboardKeyEvent`。 |
 | 脚本 | `get_script_source()`、`get_script_bytecode()` / 对应 setter | 是否可用由设备 `get_feature().script_level` 决定。 |
 | 配置档位 | `get_profile_num()`、`get_profile_index()`、`set_profile_index()` | 具体数量取决于固件和控制器。 |
+| 统计信息 | `get_statistics()`、`read_statistics()` / `write_statistics()`、`reset_statistics()` | `IStatistics`，包含毫秒级累计使用时长和每个键位的触发次数；`set_statistics()` 只更新本地缓存。属于按型号可选的能力，是否可用由 `get_feature().statistics_flag` 决定。 |
 | 布局与说明 | `get_layout_json()`、`get_layout_labels()`、`get_readme_markdown()` | 用于配置器渲染键盘布局、可选布局标签和产品说明。 |
 
 常用动作包括：
@@ -134,7 +135,7 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 - `request_debug()`、`request_debug_at(ids)`：请求高级键调试数据；`start_debug()` 与 `stop_debug()` 控制调试。
 - `calibrate()`、`system_reset()`、`factory_reset()`、`enter_bootloader()`：发送对应的固件操作命令。调用前应根据产品固件能力提供确认界面。
 
-各型号可实现的功能不同。发送脚本、RGB、配置档位或调试请求前，先读取 `get_feature()` 与该型号的默认数据规模；不要把某个型号的键数、层数或宏数量硬编码为通用规则。
+各型号可实现的功能不同。发送脚本、RGB、统计信息写入、配置档位或调试请求前，先读取 `get_feature()` 与该型号的默认数据规模；不要把某个型号的键数、层数或宏数量硬编码为通用规则。
 
 ## 事件
 
@@ -146,6 +147,7 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 | `updateData` | 无 | 自动读取完成，本地缓存可用于渲染。 |
 | `updateDebugData` | `{ tick, updated_keys }` | 调试请求返回后，指出采样时钟和已更新的高级键索引。 |
 | `consoleData` | `{ text, data }` | 固件 Console 通道消息；`text` 为 UTF-8 解码文本，`data` 为原始 `Uint8Array`。 |
+| `updateStatistics` | 无 | 统计信息读取、写入或重置后，控制器缓存被替换。 |
 | `deviceDisconnected` | 无 | 浏览器报告当前 HID 设备物理断开后触发。 |
 
 例如，调试面板可在 `updateDebugData` 后再次从 `get_advanced_keys()` 读取对应项；事件只提供更新索引，实际状态已写入控制器缓存。
