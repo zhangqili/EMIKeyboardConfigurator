@@ -118,7 +118,7 @@ const labels = computed(() => {
       labels = labels.map(() => "");
       labels[0] = advancedKeys.value[props.id].raw.toFixed(2);
       labels[3] = advancedKeys.value[props.id].value.toFixed(3);
-      labels[6] = advancedKeys.value[props.id].state.toString();
+      labels[6] = advancedKeys.value[props.id].state ? 'ON' : 'OFF';
       break;
     }
     case "OscilloscopePanel": {

@@ -236,6 +236,8 @@
     "setting_device_reset_confirm": "Are you sure you want to reboot the keyboard? The device will disconnect briefly.",
     "setting_device_factory_reset" : "Factory reset",
     "setting_device_factory_reset_confirm": "Are you sure you want to factory reset? All saved configurations will be permanently erased!",
+    "setting_device_format_storage": "Format storage",
+    "setting_device_format_storage_confirm": "Are you sure you want to format the storage? Everything saved on the keyboard will be permanently erased and the device will reboot!",
     "setting_enter_bootloader": "Enter bootloader",
     "setting_enter_bootloader_confirm": "Are you sure you want keyboard to enter bootloader? The device will disconnect.",
     "setting_calibrate": "Calibrate",

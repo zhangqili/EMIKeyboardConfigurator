@@ -76,6 +76,8 @@ const { themeName } = storeToRefs(store);
 interface KeyboardContext {
     keyboardKeys: Ref<KeyConfig[]>;
     advancedKeys: Ref<ekc.IAdvancedKey[]>;
+    /** 按绝对 id 索引的整张键表：带模拟量的键 + 没有模拟量的数字键。 */
+    keys: Ref<ekc.IKey[]>;
     rgbConfigs: Ref<ekc.IRGBConfig[]>;
     keymap: Ref<number[][]>;
     dynamicKeys: Ref<ekc.IDynamicKey[]>;
@@ -85,6 +87,7 @@ interface KeyboardContext {
 
 const {
     advancedKeys,
+    keys,
     rgbConfigs,
     keymap,
     currentLayerIndex,
@@ -357,8 +360,12 @@ const spectrumScaleOptions = computed(() => [
     { label: t('oscilloscope_panel_spectrum_scale_linear'), value: 'linear' }
 ]);
 
+/** 频谱 / 瀑布图需要模拟波形：只有 AdvancedKey 能被分析，数字键没有 Raw/Value 数据。 */
+const analogSelectedKeys = computed(() =>
+    oscilloscopeSelectedKeys.value.filter(id => ekc.isAdvancedKey(keys.value[id])));
+
 const waterfallAnalysisKeyOptions = computed(() => {
-    return oscilloscopeSelectedKeys.value.map(id => ({ label: `Key ${id}`, value: id }));
+    return analogSelectedKeys.value.map(id => ({ label: `Key ${id}`, value: id }));
 });
 
 const waterfallBufferDuration = computed(() => {
@@ -1361,9 +1368,11 @@ watch(oscilloscopeSelectedKeys, (newKeys, oldKeys) => {
     scheduleSpectrumRender();
 });
 
-watch(oscilloscopeSelectedKeys, newKeys => {
-    if (waterfallAnalysisKey.value === null || !newKeys.includes(waterfallAnalysisKey.value)) {
-        waterfallAnalysisKey.value = newKeys[0] ?? null;
+watch([oscilloscopeSelectedKeys, keys], () => {
+    const analogKeys = analogSelectedKeys.value;
+    if (waterfallAnalysisKey.value === null
+        || !analogKeys.includes(waterfallAnalysisKey.value)) {
+        waterfallAnalysisKey.value = analogKeys[0] ?? null;
     }
 }, { immediate: true });
 
@@ -1479,63 +1488,69 @@ function processDataSync(currentTick: number, updatedKeys: number[]) {
     updatedKeys.forEach(keyId => {
         if (!oscilloscopeSelectedKeys.value.includes(keyId)) return;
 
-        const targetKey = advancedKeys.value[keyId];
-        if (targetKey) {
+        const key = keys.value[keyId];
+        if (!key) return;
+
+        // 数字键没有模拟量：只记录 state / report_state，Raw / Value 网格里没有它的曲线。
+        const analogKey = ekc.isAdvancedKey(key) ? key : undefined;
+
+        if (analogKey) {
             if (!rawDataCache[keyId]) rawDataCache[keyId] = [];
             if (!filteredRawDataCache[keyId]) filteredRawDataCache[keyId] = [];
             if (!valueDataCache[keyId]) valueDataCache[keyId] = [];
-            if (!stateDataCache[keyId]) stateDataCache[keyId] = [];
-            if (!reportStateDataCache[keyId]) reportStateDataCache[keyId] = [];
-            if (!stateAreasCache[keyId]) stateAreasCache[keyId] = [];
 
             // 追加新数据
-            rawDataCache[keyId].push([numericTick, targetKey.raw]);
-            filteredRawDataCache[keyId].push([numericTick, targetKey.filtered_raw ?? targetKey.raw]);
-            valueDataCache[keyId].push([numericTick, targetKey.value]);
-            const stateValue: 0 | 1 = targetKey.state ? 1 : 0;
-            const reportStateValue: 0 | 1 = targetKey.report_state ? 1 : 0;
-            stateDataCache[keyId].push([numericTick, stateValue]);
-            reportStateDataCache[keyId].push([numericTick, reportStateValue]);
+            rawDataCache[keyId].push([numericTick, analogKey.raw]);
+            filteredRawDataCache[keyId].push([numericTick, analogKey.filtered_raw ?? analogKey.raw]);
+            valueDataCache[keyId].push([numericTick, analogKey.value]);
+        }
+        if (!stateDataCache[keyId]) stateDataCache[keyId] = [];
+        if (!reportStateDataCache[keyId]) reportStateDataCache[keyId] = [];
+        if (!stateAreasCache[keyId]) stateAreasCache[keyId] = [];
 
-            // --- 状态边缘检测与区间记录 ---
-            const isPressed = stateValue === 1 || reportStateValue === 1;
-            const lastState = lastStateCache[keyId] || false;
+        const stateValue: 0 | 1 = key.state ? 1 : 0;
+        const reportStateValue: 0 | 1 = key.report_state ? 1 : 0;
+        stateDataCache[keyId].push([numericTick, stateValue]);
+        reportStateDataCache[keyId].push([numericTick, reportStateValue]);
 
-            if (isPressed && !lastState) {
-                stateAreasCache[keyId].push({ start: numericTick, end: null });
-            } else if (!isPressed && lastState) {
-                const areas = stateAreasCache[keyId];
-                if (areas.length > 0 && areas[areas.length - 1].end === null) {
-                    areas[areas.length - 1].end = numericTick;
-                }
-            }
-            lastStateCache[keyId] = !!isPressed;
+        // --- 状态边缘检测与区间记录 ---
+        const isPressed = stateValue === 1 || reportStateValue === 1;
+        const lastState = lastStateCache[keyId] || false;
 
-            // --- 性能优化：批量截断数组 (Amortized Slicing) ---
-            // 只有当数组长度超过 bufferLimit 时，才进行一次截断操作
-            if (rawDataCache[keyId].length > bufferLimit) {
-                // 直接保留最后 windowSize 个元素，这是最高效的 JS 数组截断方式
-                rawDataCache[keyId] = rawDataCache[keyId].slice(-windowSize.value);
+        if (isPressed && !lastState) {
+            stateAreasCache[keyId].push({ start: numericTick, end: null });
+        } else if (!isPressed && lastState) {
+            const areas = stateAreasCache[keyId];
+            if (areas.length > 0 && areas[areas.length - 1].end === null) {
+                areas[areas.length - 1].end = numericTick;
             }
-            if (filteredRawDataCache[keyId].length > bufferLimit) {
-                filteredRawDataCache[keyId] = filteredRawDataCache[keyId].slice(-windowSize.value);
-            }
-            if (valueDataCache[keyId].length > bufferLimit) {
-                valueDataCache[keyId] = valueDataCache[keyId].slice(-windowSize.value);
-            }
-            if (stateDataCache[keyId].length > bufferLimit) {
-                stateDataCache[keyId] = stateDataCache[keyId].slice(-windowSize.value);
-            }
-            if (reportStateDataCache[keyId].length > bufferLimit) {
-                reportStateDataCache[keyId] = reportStateDataCache[keyId].slice(-windowSize.value);
-            }
+        }
+        lastStateCache[keyId] = !!isPressed;
 
-            // stateAreas 同样进行批量清理
-            if (stateAreasCache[keyId].length > 50) { // markArea 通常不会太多，稍微堆积一点再清理
-                stateAreasCache[keyId] = stateAreasCache[keyId].filter(area =>
-                    area.end === null || area.end >= minHistoryTick
-                );
-            }
+        // --- 性能优化：批量截断数组 (Amortized Slicing) ---
+        // 只有当数组长度超过 bufferLimit 时，才进行一次截断操作
+        if (rawDataCache[keyId] && rawDataCache[keyId].length > bufferLimit) {
+            // 直接保留最后 windowSize 个元素，这是最高效的 JS 数组截断方式
+            rawDataCache[keyId] = rawDataCache[keyId].slice(-windowSize.value);
+        }
+        if (filteredRawDataCache[keyId] && filteredRawDataCache[keyId].length > bufferLimit) {
+            filteredRawDataCache[keyId] = filteredRawDataCache[keyId].slice(-windowSize.value);
+        }
+        if (valueDataCache[keyId] && valueDataCache[keyId].length > bufferLimit) {
+            valueDataCache[keyId] = valueDataCache[keyId].slice(-windowSize.value);
+        }
+        if (stateDataCache[keyId].length > bufferLimit) {
+            stateDataCache[keyId] = stateDataCache[keyId].slice(-windowSize.value);
+        }
+        if (reportStateDataCache[keyId].length > bufferLimit) {
+            reportStateDataCache[keyId] = reportStateDataCache[keyId].slice(-windowSize.value);
+        }
+
+        // stateAreas 同样进行批量清理
+        if (stateAreasCache[keyId].length > 50) { // markArea 通常不会太多，稍微堆积一点再清理
+            stateAreasCache[keyId] = stateAreasCache[keyId].filter(area =>
+                area.end === null || area.end >= minHistoryTick
+            );
         }
     });
 }
@@ -1569,7 +1584,7 @@ function renderCharts() {
         }
         seriesCache[rawId].itemStyle.color = color;
         seriesCache[rawId].lineStyle.color = color;
-        seriesCache[rawId].data = isHidden ? [] : rawDataCache[id];
+        seriesCache[rawId].data = isHidden ? [] : (rawDataCache[id] ?? []);
         seriesCache[rawId].markArea = undefined;
         //seriesCache[rawId].markArea = isHidden ? undefined : { silent: true, itemStyle: { opacity: 0.25 }, data: markAreaData };
         seriesData.push(seriesCache[rawId]);
@@ -1585,7 +1600,7 @@ function renderCharts() {
         }
         seriesCache[fRawId].itemStyle.color = color;
         seriesCache[fRawId].lineStyle.color = color;
-        seriesCache[fRawId].data = isHidden ? [] : filteredRawDataCache[id];
+        seriesCache[fRawId].data = isHidden ? [] : (filteredRawDataCache[id] ?? []);
         seriesCache[fRawId].markArea = isHidden ? undefined : { silent: true, itemStyle: { opacity: 0.25 }, data: markAreaData };
         seriesData.push(seriesCache[fRawId]);
 
@@ -1600,7 +1615,7 @@ function renderCharts() {
         }
         seriesCache[valId].itemStyle.color = color;
         seriesCache[valId].lineStyle.color = color;
-        seriesCache[valId].data = isHidden ? [] : valueDataCache[id];
+        seriesCache[valId].data = isHidden ? [] : (valueDataCache[id] ?? []);
         seriesCache[valId].markArea = isHidden ? undefined : { silent: true, itemStyle: { opacity: 0.25 }, data: markAreaData };
         seriesData.push(seriesCache[valId]);
 

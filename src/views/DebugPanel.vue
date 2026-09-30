@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, inject, type Ref, shallowRef, triggerRef, h } from 'vue'
+import { onBeforeUnmount, onMounted, ref, inject, type Ref, shallowRef, triggerRef, watch, h } from 'vue'
 import { NTag } from 'naive-ui'
 import { useI18n } from "vue-i18n";
 import type { DataTableColumns } from 'naive-ui'
@@ -12,9 +12,11 @@ const { t } = useI18n();
 
 interface KeyboardContext {
   advancedKeys: Ref<ekc.IAdvancedKey[]>;
+  /** 按绝对 id 索引的整张键表：带模拟量的键 + 没有模拟量的数字键。 */
+  keys: Ref<ekc.IKey[]>;
 }
 
-const { advancedKeys } = inject<KeyboardContext>('keyboardContext')!;
+const { advancedKeys, keys } = inject<KeyboardContext>('keyboardContext')!;
 
 // 手动非响应式获取初始配置，避免 watch 开销
 const debugSwitch = ref(false);
@@ -46,9 +48,19 @@ interface DebugRow {
     id: number;
     state: boolean;
     report_state: boolean;
-    raw: number;
-    value: number;
+    /** 只有模拟键（AdvancedKey）才有原始值与归一化值；数字键没有模拟量。 */
+    raw?: number;
+    value?: number;
 }
+
+function toDebugRow(key: ekc.IKey, id: number): DebugRow {
+    if (ekc.isAdvancedKey(key)) {
+        return { id, state: key.state, report_state: key.report_state, raw: key.raw, value: key.value };
+    }
+    return { id, state: key.state, report_state: key.report_state };
+}
+
+const EMPTY_CELL = '—';
 
 // 表格列定义
 const columns: DataTableColumns<DebugRow> = [
@@ -87,14 +99,14 @@ const columns: DataTableColumns<DebugRow> = [
             if (typeof row.raw === 'number') {
                 return row.raw.toFixed(2);
             }
-            return row.raw;
+            return EMPTY_CELL;
         } },
     { title: t('debug_panel_value'), key: 'value', width: 100,
         render(row) {
             if (typeof row.value === 'number') {
                 return row.value.toFixed(3);
             }
-            return row.value;
+            return EMPTY_CELL;
         } },
 ]
 
@@ -109,17 +121,18 @@ function flushDebugData() {
     }
 
     triggerRef(advancedKeys);
+    triggerRef(keys);
+    // 行数与键表不一致（刚连上设备 / 切了 profile）时整体重建，避免稀疏数组落到表格里。
+    if (tableData.value.length !== keys.value.length) {
+        pendingUpdatedKeys.clear();
+        rebuildTableData();
+        return;
+    }
     const newTableData = [...tableData.value];
     pendingUpdatedKeys.forEach(id => {
-        const rawKey = advancedKeys.value[id];
-        if (rawKey) {
-            newTableData[id] = {
-                id: id,
-                state: rawKey.state,
-                report_state: rawKey.report_state,
-                raw: rawKey.raw,
-                value: rawKey.value
-            };
+        const key = keys.value[id];
+        if (key) {
+            newTableData[id] = toDebugRow(key, id);
         }
     });
     pendingUpdatedKeys.clear();
@@ -137,15 +150,16 @@ const handleDebugDataUpdated = (event: Event) => {
 };
 
 onMounted(() => {
-    tableData.value = advancedKeys.value.map((k, index) => ({
-        id: index,
-        state: k.state,
-        report_state: k.report_state,
-        raw: k.raw,
-        value: k.value
-    }));
+    rebuildTableData();
     props.controller.addEventListener('updateDebugData', handleDebugDataUpdated);
 });
+
+function rebuildTableData() {
+    tableData.value = keys.value.map((key, id) => toDebugRow(key, id));
+}
+
+// 只在键表规模变化时整体重建；调试推流期间由 flushDebugData 增量刷新，避免每帧重建 72 行。
+watch(() => keys.value.length, rebuildTableData);
 
 onBeforeUnmount(() => {
     props.controller.stop_debug();

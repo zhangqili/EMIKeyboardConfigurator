@@ -1076,19 +1076,16 @@ export class LibampKeyboardController extends KeyboardController {
         const dataLength = buf[1];
         const tick = dataView.getUint32(2, true);
         const updated_keys: number[] = [];
+        // 一包取一次键表；越界 id 取到 undefined，与固件 keyboard_get_key 的边界一致。
+        const keys = this.get_keys();
         for (var i = 0; i < dataLength; i++)
         {
             const base = DEBUG_PACKET_HEADER_SIZE + DEBUG_ITEM_SIZE * i;
             const key_index = dataView.getUint16(base, true);
             updated_keys.push(key_index);
-            if (key_index<this.advanced_keys.length)
-            {
-                this.advanced_keys[key_index].state = buf[base + 2] > 0;
-                this.advanced_keys[key_index].report_state = buf[base + 3] > 0;
-                this.advanced_keys[key_index].raw = dataView.getUint16(base + 4, true);
-                this.advanced_keys[key_index].filtered_raw = dataView.getUint16(base + 6, true);
-                this.advanced_keys[key_index].value = dataView.getUint16(base + 8, true)/65535;
-            }
+            // 对应固件 packet_fill_debug：模拟键多回填 raw/filtered_raw/value，
+            // 没有模拟量的数字键只有 state/report_state。
+            keys[key_index]?.applyDebugItem(dataView, base);
         }
         return {
             tick: tick,
@@ -1348,6 +1345,15 @@ export class LibampKeyboardController extends KeyboardController {
         send_buf[7] = 1;
         this.write(send_buf);
     }
+    format_storage(): void {
+        const send_buf = new Uint8Array(64);
+        send_buf[0] = PacketCode.PacketCodeEvent;
+        send_buf[2] = 0x03;
+        send_buf[3] = Keycode.KeyboardOperation;
+        send_buf[4] = KeyboardKeycode.KeyboardFormatStorage;
+        send_buf[7] = 1;
+        this.write(send_buf);
+    }
     enter_bootloader(): void {
         const send_buf = new Uint8Array(64);
         send_buf[0] = PacketCode.PacketCodeEvent;
@@ -1369,6 +1375,8 @@ export class LibampKeyboardController extends KeyboardController {
                 await this.read_rgb_configs(session);
             }
             await this.read_keymap(session);
+            // keymap 宽度即 TOTAL_KEY_NUM：读完键位表后对齐整张键表（模拟键 id + 数字键数量）。
+            this.sync_keys();
             if (this.dynamic_keys.length > 0) {
                 await this.read_dynamic_keys(session);
             }
@@ -1411,9 +1419,17 @@ export class LibampKeyboardController extends KeyboardController {
           const version = await this.request_version();
           if (version && this.isSupportedFirmwareVersion()) {
               await this.runReload();
+              return;
           }
+          // 设备无响应或固件版本不支持：必须上报，否则界面会一直停在读取配置中的状态。
+          this.dispatchEvent(new CustomEvent('updateDataError', {
+              detail: { error: new Error('Device did not respond or the firmware version is unsupported') },
+          }));
       } catch (e) {
           console.error("Error loading config:", e);
+          this.dispatchEvent(new CustomEvent('updateDataError', {
+              detail: { error: e },
+          }));
       }
     }
     private async sendDebugPacket(length: number, ids: number[]): Promise<void> {
@@ -1452,6 +1468,9 @@ export class LibampKeyboardController extends KeyboardController {
         await this.sendDebugPacket(subscribe.length, subscribe);
     }
     start_debug(): void {
+        // 新会话开始：对齐键表（补 id / 数字键数量），并清掉上一次调试残留的数字键状态。
+        this.sync_keys();
+        this.keys.forEach(key => { key.state = false; key.report_state = false; });
         const send_buf = new Uint8Array(64);
         send_buf[0] = PacketCode.PacketCodeEvent;
         send_buf[2] = 0x03;

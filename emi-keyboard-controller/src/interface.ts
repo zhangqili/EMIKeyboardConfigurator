@@ -208,10 +208,52 @@ export class AdvancedKeyConfiguration implements IAdvancedKeyConfiguration {
     }
 }
 
-// Interface for AdvancedKey
-export interface IAdvancedKey {
+/**
+ * 对应固件 key.h 的 Key：只有通断状态，没有模拟量。
+ * 带模拟量的键是 AdvancedKey；没有模拟量的键（数量即固件 KEY_NUM，具体对应哪些键由机型决定）
+ * 就是 Key，它们在键表里按绝对 id 排列（id = ADVANCED_KEY_NUM + i），与固件 TOTAL_KEY_NUM 一致。
+ */
+export interface IKey {
+    id: number;
     state: boolean;
     report_state: boolean;
+    /** 对应固件 AdvancedKey.key 这个"基类视角"：同一个对象，写操作透传。 */
+    readonly key: IKey;
+    /** 回填固件 unpack 后的 debug 数据项（基类字段：state / report_state）。 */
+    applyDebugItem(view: DataView, base: number): void;
+}
+
+export class Key implements IKey {
+    id: number;
+    state: boolean;
+    report_state: boolean;
+
+    constructor(id: number = 0) {
+        this.id = id;
+        this.state = false;
+        this.report_state = false;
+    }
+
+    /**
+     * 对应固件 AdvancedKey.key 这个“基类视角”：同一个对象，写操作透传
+     * （等价于 C 里 `&advanced_keys[id].key` 的指针双视图）。
+     */
+    get key(): IKey {
+        return this;
+    }
+
+    /**
+     * 回填固件 unpack 后的 debug 数据项，对应 packet_fill_debug 对基类字段的处理：
+     * item = index(2) state(1) report_state(1) raw(2) filtered_raw(2) value(2)
+     */
+    applyDebugItem(view: DataView, base: number): void {
+        this.state = view.getUint8(base + 2) > 0;
+        this.report_state = view.getUint8(base + 3) > 0;
+    }
+}
+
+// Interface for AdvancedKey
+export interface IAdvancedKey extends IKey {
     value: number;
     raw: number;
     filtered_raw: number;
@@ -219,9 +261,7 @@ export interface IAdvancedKey {
     config: IAdvancedKeyConfiguration;
 }
 
-export class AdvancedKey implements IAdvancedKey {
-    state: boolean;
-    report_state: boolean;
+export class AdvancedKey extends Key implements IAdvancedKey {
     value: number;
     raw: number;
     filtered_raw: number;
@@ -229,18 +269,31 @@ export class AdvancedKey implements IAdvancedKey {
     config: AdvancedKeyConfiguration;
 
     constructor(config: Partial<IAdvancedKeyConfiguration> = {}) {
+        super();
         this.value = 0;
-        this.state = false;
-        this.report_state = false;
         this.raw = 0;
         this.filtered_raw = 0;
         this.extremum = 0;
         this.config = new AdvancedKeyConfiguration(config);
     }
+
+    /** 数字键没有模拟量，这里比基类多回填 raw / filtered_raw / value（对应 IS_ADVANCED_KEY 分支）。 */
+    override applyDebugItem(view: DataView, base: number): void {
+        super.applyDebugItem(view, base);
+        this.raw = view.getUint16(base + 4, true);
+        this.filtered_raw = view.getUint16(base + 6, true);
+        this.value = view.getUint16(base + 8, true) / 65535;
+    }
+}
+
+/** 对应固件 advanced_key.h 的 IS_ADVANCED_KEY(key)：判断一个键是否具备模拟量。 */
+export function isAdvancedKey(key: IKey | undefined): key is IAdvancedKey {
+    return key instanceof AdvancedKey;
 }
 
 export function normalizeAdvancedKey(key: Partial<IAdvancedKey> & Partial<IAdvancedKeyConfiguration>): AdvancedKey {
     const normalized = new AdvancedKey(key.config ?? key);
+    normalized.id = key.id ?? 0;
     normalized.state = key.state ?? false;
     normalized.report_state = key.report_state ?? false;
     normalized.value = key.value ?? 0;
@@ -515,6 +568,7 @@ export enum KeyboardKeycode {
     KeyboardRgbBrightnessDown = 6,
     KeyboardCalibrate = 7,
     KeyboardRecovery = 8,
+    KeyboardFormatStorage = 9,
     KeyboardProfile0 = 0x10,
     KeyboardProfile1 = 0x11,
     KeyboardProfile2 = 0x12,
@@ -1073,6 +1127,7 @@ export interface IKeyboardController{
     get_connection_state() : boolean;
     get_advanced_keys() : IAdvancedKey[];
     set_advanced_keys(keys : IAdvancedKey[]) : void;
+    get_keys() : IKey[];
     get_rgb_base_config() : IRGBBaseConfig;
     set_rgb_base_config(config : IRGBBaseConfig) : void;
     get_rgb_configs() : IRGBConfig[];
@@ -1090,6 +1145,7 @@ export interface IKeyboardController{
     calibrate() : void;
     system_reset() : void;
     factory_reset() : void;
+    format_storage() : void;
     enter_bootloader(): void;
     request_debug_at(ids: number[]) : Promise<void>;
     start_debug() : void;
@@ -1136,7 +1192,18 @@ export class MacroAction implements IMacroAction {
 
 export abstract class KeyboardController implements IKeyboardController, EventTarget{
     device: HIDDevice | undefined;
-    advanced_keys!: AdvancedKey[];
+    /**
+     * 对应固件 g_keyboard_advanced_keys：带模拟量的键（含 AdvancedKey 专属的
+     * raw / filtered_raw / value / config），下标就是 id。
+     */
+    advanced_keys!: IAdvancedKey[];
+    /**
+     * 对应固件 g_keyboard_keys：没有模拟量的数字键（数量即 KEY_NUM，具体对应哪些键由机型决定），
+     * 下标 = id - ADVANCED_KEY_NUM，长度 = TOTAL_KEY_NUM - ADVANCED_KEY_NUM。
+     */
+    keys: Key[] = [];
+    /** 按绝对 id 索引的整张键表视图（元素与 advanced_keys / keys 是同一批对象），供 UI 直接 keys[id]。 */
+    private key_view: IKey[] = [];
     rgb_base_config!: IRGBBaseConfig;
     rgb_configs!: IRGBConfig[];
     keymap!: number[][];
@@ -1287,7 +1354,56 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
         const normalizedKeys = keys.map(key => normalizeAdvancedKey(key));
         keys.splice(0, keys.length, ...normalizedKeys);
         this.advanced_keys = keys;
+        this.sync_keys();
     }
+
+    /** 对应固件 TOTAL_KEY_NUM：keymap 的列数就是整张键表的长度（模拟键 + 数字键）。 */
+    private count_keys(): number {
+        const layer = Array.isArray(this.keymap) && Array.isArray(this.keymap[0]) ? this.keymap[0].length : 0;
+        return Math.max(layer, this.advanced_keys?.length ?? 0);
+    }
+
+    /**
+     * 按绝对 id 索引的整张键表，越界取到 `undefined`（对应固件 keyboard_get_key 的边界）。
+     * 内部会做一次 O(1) 的新鲜度检查，键表被替换（reset_to_default / 读取设备配置）后自动重建。
+     * 返回的是控制器内部的视图数组，元素与 advanced_keys / keys 是同一批对象，**请勿修改数组本身**。
+     */
+    get_keys(): IKey[] {
+        const advanced = this.advanced_keys ?? [];
+        const total = this.count_keys();
+        const digital_count = Math.max(0, total - advanced.length);
+        const tail = digital_count > 0 ? this.keys[digital_count - 1] : advanced[total - 1];
+        if (this.key_view.length !== total
+            || this.key_view[0] !== advanced[0]
+            || this.keys.length !== digital_count
+            || this.key_view[total - 1] !== tail) {
+            this.sync_keys();
+        }
+        return this.key_view;
+    }
+
+    /**
+     * 让键表与 keymap / advanced_keys 对齐：补 id、按 KEY_NUM 增长数字键表、重建 id 索引视图。
+     * 对应固件 keyboard.c 里 `g_keyboard_advanced_keys[i].key.id = i` 与
+     * `g_keyboard_keys[i].id = ADVANCED_KEY_NUM + i`。
+     * 子类在 reset_to_default()、控制器读完设备配置后调用（基类构造期间 keymap 可能还没就绪）。
+     */
+    protected sync_keys(): void {
+        const advanced = this.advanced_keys ?? [];
+        advanced.forEach((key, index) => { key.id = index; });
+        const total = this.count_keys();
+        const digital_count = Math.max(0, total - advanced.length);
+        while (this.keys.length < digital_count) {
+            this.keys.push(new Key(advanced.length + this.keys.length));
+        }
+        this.keys.length = digital_count;
+        this.keys.forEach((key, index) => { key.id = advanced.length + index; });
+        for (let id = 0; id < total; id++) {
+            this.key_view[id] = id < advanced.length ? advanced[id] : this.keys[id - advanced.length];
+        }
+        this.key_view.length = total;
+    }
+
     get_rgb_base_config(): IRGBBaseConfig {
         return this.rgb_base_config;
     }
@@ -1340,6 +1456,10 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
 
     }
     factory_reset() : void
+    {
+
+    }
+    format_storage() : void
     {
 
     }

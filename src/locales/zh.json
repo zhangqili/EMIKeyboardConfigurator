@@ -313,6 +313,8 @@
     "setting_device_factory_reset" : "恢复出厂设置",
     "setting_device_reset_confirm": "确定要重启键盘吗？这会导致设备短暂断开连接。",
     "setting_device_factory_reset_confirm": "确定要恢复出厂设置吗？所有保存在键盘上的配置将被彻底清空！",
+    "setting_device_format_storage": "格式化存储",
+    "setting_device_format_storage_confirm": "确定要格式化存储吗？键盘上保存的所有数据将被彻底清空，且设备会自动重启！",
     "setting_enter_bootloader": "进入Bootloader",
     "setting_enter_bootloader_confirm": "确定要让键盘进入Bootloader吗？这会导致设备断开连接。",
     "setting_calibrate": "校准键盘",

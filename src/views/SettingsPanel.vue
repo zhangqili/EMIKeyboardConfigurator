@@ -123,6 +123,20 @@ async function syncConfig() {
         </n-card>
       </div>
 
+      <div class="settings-grid-item">
+        <n-card size="small" hoverable embedded>
+          <n-flex justify="space-between" align="center">
+            <span style="color: var(--n-error-color);">{{ t('setting_device_format_storage') }}</span>
+            <n-popconfirm @positive-click="controller.format_storage()" :positive-text="t('confirm')" :negative-text="t('cancel')">
+              <template #trigger>
+                <n-button type="error" ghost size="small">{{ t('confirm') }}</n-button>
+              </template>
+              {{ t('setting_device_format_storage_confirm') }}
+            </n-popconfirm>
+          </n-flex>
+        </n-card>
+      </div>
+
     </div>
 
   </n-card>

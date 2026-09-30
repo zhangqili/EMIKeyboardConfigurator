@@ -394,6 +394,7 @@ export const KeyboardOperationToKeyName: { [key in KeyboardKeycode]: string } = 
   [KeyboardKeycode.KeyboardRgbBrightnessDown]: 'Brightness Down',
   [KeyboardKeycode.KeyboardCalibrate]: "Calibrate",
   [KeyboardKeycode.KeyboardRecovery]: 'Recovery',
+  [KeyboardKeycode.KeyboardFormatStorage]: 'Format Storage',
   [KeyboardKeycode.KeyboardProfile0]: 'Profile 0',
   [KeyboardKeycode.KeyboardProfile1]: 'Profile 1',
   [KeyboardKeycode.KeyboardProfile2]: 'Profile 2',

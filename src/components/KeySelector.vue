@@ -447,7 +447,7 @@ if (currentId !== activeSection.value) {
                     </KeyButtonGroup>
                 
                     <KeyButtonGroup :id="`key_selector_keyboard_${uid}`" :title="t('key_selector_keyboard')"
-                      :keys="Object.keys(KeyboardKeycode).slice(0, 13)"
+                      :keys="Object.keys(KeyboardKeycode).slice(0, 14)"
                       :active-fn="(k) => (binding & 0xFF) == Keycode.KeyboardOperation && (((binding >> 8) & 0x3F) < 0x20) && ((binding >> 8) & 0x3F) == Number(k)"
                       :label-fn="(k) => KeyboardOperationToKeyName[Number(k) as KeyboardKeycode]"
                       @click-key="(k) => handleFullKeycodeClick(Number(k) << 8 | Keycode.KeyboardOperation)" />

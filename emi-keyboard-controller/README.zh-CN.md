@@ -118,6 +118,7 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 | 数据 | 读取/设置 | 说明 |
 | --- | --- | --- |
 | 高级键 | `get_advanced_keys()` / `set_advanced_keys()` | `IAdvancedKey`，包含 `AdvancedKeyConfiguration`、状态与模拟量数据。 |
+| 整张键表 | `get_keys()` | `IKey`（`id`、`state`、`report_state`），按绝对键位 id 索引，对应固件的 `TOTAL_KEY_NUM` 键表（`advanced_keys` 之后接数字键 `keys`）。越界索引取到 `undefined`，与固件 `keyboard_get_key(id)` 一致；数组长度即 `TOTAL_KEY_NUM`，`keys.length` 即 `KEY_NUM`。用 `isAdvancedKey(key)` 判断是否带模拟量（`raw`、`filtered_raw`、`value`）；普通 `Key` 则是该机型的 `KEY_NUM` 个数字键，只有 `state` 与 `report_state`。 |
 | RGB 基础与逐键配置 | `get_rgb_base_config()`、`get_rgb_configs()` / 对应 setter | 使用 `IRGBBaseConfig`、`IRGBConfig` 和 `RGBMode`。 |
 | 层键位 | `get_keymap()` / `set_keymap()` | `number[][]`；层号为第一维、键位索引为第二维，键码使用 `Keycode` 等枚举。 |
 | 动态键 | `get_dynamic_keys()` / `set_dynamic_keys()` | 使用 `IDynamicKey` 和 `DynamicKeyType` 的四种具体结构。 |
@@ -150,7 +151,7 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 | `updateStatistics` | 无 | 统计信息读取、写入或重置后，控制器缓存被替换。 |
 | `deviceDisconnected` | 无 | 浏览器报告当前 HID 设备物理断开后触发。 |
 
-例如，调试面板可在 `updateDebugData` 后再次从 `get_advanced_keys()` 读取对应项；事件只提供更新索引，实际状态已写入控制器缓存。
+例如，调试面板可在 `updateDebugData` 后用 `get_keys()[id]` 读取对应项；事件只提供更新索引，实际状态已写入控制器缓存。模拟键带 `raw`/`filtered_raw`/`value`，数字键只有 `state`/`report_state`。
 
 ## libamp 单包高级用法
 

@@ -120,6 +120,7 @@ Every controller implements `IKeyboardController`. Constructors populate a model
 | Data | Read / set | Description |
 | --- | --- | --- |
 | Advanced keys | `get_advanced_keys()` / `set_advanced_keys()` | `IAdvancedKey`, including `AdvancedKeyConfiguration`, state, and analog data. |
+| Whole key table | `get_keys()` | `IKey` (`id`, `state`, `report_state`) indexed by absolute key id, mirroring the firmware's `TOTAL_KEY_NUM` table (`advanced_keys` followed by `keys`). Indexing past the end yields `undefined`, like the firmware's `keyboard_get_key(id)`; the array length is `TOTAL_KEY_NUM` and `keys.length` is `KEY_NUM`. Use `isAdvancedKey(key)` to check for analog data (`raw`, `filtered_raw`, `value`); plain `Key` entries are the model's `KEY_NUM` digital keys and only have `state` and `report_state`. |
 | Base and per-key RGB | `get_rgb_base_config()`, `get_rgb_configs()` / matching setters | Uses `IRGBBaseConfig`, `IRGBConfig`, and `RGBMode`. |
 | Layer keymaps | `get_keymap()` / `set_keymap()` | `number[][]`; the first dimension is the layer and the second is the key index. Use `Keycode` and related enums for key codes. |
 | Dynamic keys | `get_dynamic_keys()` / `set_dynamic_keys()` | Uses `IDynamicKey` and the four concrete forms selected by `DynamicKeyType`. |
@@ -153,7 +154,7 @@ Controllers extend `EventTarget`. Register listeners before `connect()` to avoid
 | `updateStatistics` | None | The controller cache was replaced by a statistics read, write, or reset. |
 | `deviceDisconnected` | None | The browser reported that the active HID device was physically disconnected. |
 
-For example, after `updateDebugData`, a debug panel can read the relevant items from `get_advanced_keys()` again. The event only identifies the updated indices; the controller cache already holds the updated state.
+For example, after `updateDebugData`, a debug panel can read the relevant items from `get_keys()[id]`. The event only identifies the updated indices; the controller cache already holds the updated state. Analog keys expose `raw` / `filtered_raw` / `value`, digital keys only `state` / `report_state`.
 
 ## Advanced libamp single-packet operations
 

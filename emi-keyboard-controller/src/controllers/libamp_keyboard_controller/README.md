@@ -108,6 +108,7 @@ The following methods are inherited from `KeyboardController`. Getters return th
 | Data | Getter | Setter | Type |
 | --- | --- | --- | --- |
 | Advanced keys | `get_advanced_keys()` | `set_advanced_keys(keys)` | `IAdvancedKey[]` |
+| Whole key table | `get_keys()` | — | `IKey[]` |
 | RGB base configuration | `get_rgb_base_config()` | `set_rgb_base_config(config)` | `IRGBBaseConfig` |
 | Per-key RGB configuration | `get_rgb_configs()` | `set_rgb_configs(configs)` | `IRGBConfig[]` |
 | Layer keymap | `get_keymap()` | `set_keymap(keymap)` | `number[][]` |
@@ -118,6 +119,8 @@ The following methods are inherited from `KeyboardController`. Getters return th
 | Script bytecode | `get_script_bytecode()` | `set_script_bytecode(bytecode)` | `Uint8Array` |
 
 `set_advanced_keys()` normalizes supplied values into `AdvancedKey` instances. Other setters retain the supplied value or array as the controller cache.
+
+`get_keys()` returns the whole key table indexed by absolute key id, mirroring the firmware's `TOTAL_KEY_NUM` table (`advanced_keys` followed by the digital keys in `keys`); indexing past the end yields `undefined`, like the firmware's `keyboard_get_key(id)`, and its length is `TOTAL_KEY_NUM` while `keys.length` is `KEY_NUM`. Use `isAdvancedKey(key)` to tell whether an entry also carries `raw` / `filtered_raw` / `value`; plain `Key` entries (the model's `KEY_NUM` digital keys) only have `state` and `report_state`. The returned array is the controller's internal view — read it, do not modify it.
 
 ### Capability, layout, and firmware metadata
 

@@ -2,7 +2,7 @@
 import { onMounted, onBeforeUnmount, ref, nextTick, computed, h, triggerRef, watch, provide } from "vue";
 import { useI18n } from "vue-i18n";
 import * as kle from "@ijprest/kle-serial";
-import { useMessage, SelectOption, NLayout, NLayoutHeader, NFlex, NButton, NSplit, NScrollbar, NGi, NGrid, NDropdown, NSelect, NColorPicker, NInputNumber, NRadioGroup, NRadioButton, NIcon, NMenu } from 'naive-ui'
+import { useMessage, SelectOption, NLayout, NLayoutHeader, NFlex, NButton, NSplit, NScrollbar, NGi, NGrid, NDropdown, NSelect, NColorPicker, NInputNumber, NRadioGroup, NRadioButton, NIcon, NMenu, type LoadingBarProviderInst } from 'naive-ui'
 import * as apis from '@/apis/api'
 import * as ekc from "emi-keyboard-controller";
 import { DynamicKeyToKeyName, keyBindingModifierToString, keyCodeToKeyName, keyCodeToString, KeyConfig, keyModeDisplayMap, rgbModeDisplayMap, rgbToHex, mapDynamicKey, mapBackDynamicKey, LayoutGroup, demoScriptSource } from "@/apis/utils";
@@ -51,6 +51,8 @@ const { themeName, themePrimaryColors, themePrimaryColor, lang } = storeToRefs(s
 const message = useMessage();
 
 const isConnected = ref<boolean>(false);
+/** 设备配置是否已成功读取：只有读成功才算连接完成，HID 打开但读取失败时不算。 */
+const configLoaded = ref<boolean>(false);
 const rgbBaseConfig = ref<ekc.IRGBBaseConfig>(new ekc.RGBBaseConfig());
 const dynamicKey = ref<ekc.IDynamicKey>(new ekc.DynamicKey());
 const dynamicKeyIndex = ref<number>(-1);
@@ -72,6 +74,8 @@ const statistics = ref<ekc.IStatistics>(new ekc.KeyboardStatistics());
 
 const keyboardKeys = ref<KeyConfig[]>([]);
 const advancedKeys = ref<ekc.IAdvancedKey[]>([]);
+/** 按绝对 id 索引的整张键表（模拟键 + 数字键），即固件里的 TOTAL_KEY_NUM 键表。 */
+const keys = ref<ekc.IKey[]>([]);
 const rgbConfigs = ref<ekc.IRGBConfig[]>([]);
 const keymap = ref<number[][]>([new Array<number>()]);
 const dynamicKeys = ref<ekc.IDynamicKey[]>([]);
@@ -80,8 +84,17 @@ const tabSelection = ref<string | null>("PerformancePanel");
 const waitingForUpdate = ref(false);
 const savingConfiguration = ref(false);
 
+// 连接 / 读取配置（waitingForUpdate）与保存配置（savingConfiguration）共用本工作区的进度条：
+// 多个设备标签页同时挂载，不能用固定在整页顶部的默认 provider。
+const loadingBarRef = ref<LoadingBarProviderInst | null>(null);
+const deviceBusy = computed(() => waitingForUpdate.value || savingConfiguration.value);
+watch(deviceBusy, (busy) => {
+  if (busy) loadingBarRef.value?.start();
+  else loadingBarRef.value?.finish();
+});
+
 provide('keyboardContext', {
-  keyboardKeys, advancedKeys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics
+  keyboardKeys, advancedKeys, keys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics
 });
 
 const latest_version = ref({ major: 0, minor: 1, patch: 0, info: "beta" });
@@ -95,12 +108,14 @@ const versionStatusType = computed(() => {
 });
 
 const isReady = computed(() => isConnected.value &&
+  configLoaded.value &&
   !waitingForUpdate.value &&
   !savingConfiguration.value &&
   (versionStatusType.value == 'warning' || versionStatusType.value == 'success'));
 const emit = defineEmits(['updateStatus']);
 const currentStatus = computed(() => {
   if (!isConnected.value) return 'disconnected';
+  if (!configLoaded.value) return 'connected';
   return versionStatusType.value === 'error' ? 'connected' : 'ready';
 });
 watch(currentStatus, (newVal) => {
@@ -137,15 +152,18 @@ const handleUpdateData = (): void => {
   // 设备配置读取完成后，布局选项（分裂退格、分裂空格…）也从设备端恢复。
   void layoutOptions.restore();
 };
-const handleUpdateDataStart = (): void => { waitingForUpdate.value = true; };
-const handleUpdateDataEnd = (): void => { waitingForUpdate.value = false; };
+const handleUpdateDataStart = (): void => { waitingForUpdate.value = true; configLoaded.value = false; };
+const handleUpdateDataEnd = (): void => { waitingForUpdate.value = false; configLoaded.value = true; };
 const handleUpdateDataError = (event: Event): void => {
   waitingForUpdate.value = false;
+  configLoaded.value = false;
+  loadingBarRef.value?.error();
   console.error('Failed to load device configuration', (event as CustomEvent).detail?.error);
   message.error(t('main_device_load_failed'));
 };
 const handleDeviceDisconnected = (): void => {
   isConnected.value = false;
+  configLoaded.value = false;
   waitingForUpdate.value = false;
   message.error(t('device_disconnected'));
 };
@@ -302,6 +320,7 @@ watch(() => props.deviceName, async (newName) => {
 watch(() => props.devicePresent, present => {
   if (present === false) {
     isConnected.value = false;
+    configLoaded.value = false;
     waitingForUpdate.value = false;
   }
 });
@@ -314,12 +333,19 @@ async function connect_device() {
 }
 
 async function connectCommand() {
-  if (!controller.value || savingConfiguration.value) return;
-  if (isConnected.value) {
+  if (!controller.value || savingConfiguration.value || waitingForUpdate.value) return;
+  if (isConnected.value && configLoaded.value) {
     await controller.value.disconnect();
     isConnected.value = false;
+    configLoaded.value = false;
     waitingForUpdate.value = false;
   } else {
+    // 只开了 HID 但配置没读成功（版本不支持 / 无响应）时先断开，再重新走一遍连接。
+    if (isConnected.value) {
+      await controller.value.disconnect();
+      isConnected.value = false;
+    }
+    configLoaded.value = false;
     waitingForUpdate.value = true;
     try {
       const result = await connect_device();
@@ -328,10 +354,12 @@ async function connectCommand() {
         message.success(t('main_found_device'));
       } else {
         waitingForUpdate.value = false;
+        loadingBarRef.value?.error();
         message.error(t('main_device_not_found'));
       }
     } catch (error) {
       waitingForUpdate.value = false;
+      loadingBarRef.value?.error();
       message.error(t('main_device_not_found'));
       console.error('Failed to connect device', error);
     }
@@ -357,6 +385,7 @@ async function applyCommand() {
     await controller.value.set_script_bytecode(scriptBytecode.value);
     await controller.value.save();
   } catch (error) {
+    loadingBarRef.value?.error();
     message.error(t('main_device_save_failed'));
     console.error('Failed to save device configuration', error);
   } finally {
@@ -369,6 +398,7 @@ async function getController() {
   keyboardConfig.value = await controller.value.get_config();
   advancedKeys.value = await controller.value.get_advanced_keys();
   keymap.value = await controller.value.get_keymap();
+  keys.value = controller.value.get_keys();
   rgbBaseConfig.value = await controller.value.get_rgb_base_config();
   rgbConfigs.value = await controller.value.get_rgb_configs();
   dynamicKeys.value = await controller.value.get_dynamic_keys();
@@ -395,7 +425,10 @@ function updateData() {
   selectedProfileIndex.value = controller.value.get_profile_index();
   macros.value = controller.value.get_macros();
   scriptSource.value = controller.value.get_script_source();
+  // 键表在 reload 后重排（模拟键已换成新对象、数字键数量可能变化），重新取一次引用并触发刷新。
+  keys.value = controller.value.get_keys();
   triggerRef(advancedKeys); triggerRef(keymap); triggerRef(rgbBaseConfig);
+  triggerRef(keys);
   triggerRef(rgbConfigs); triggerRef(dynamicKeys); triggerRef(selectedProfileIndex);
   triggerRef(macros); triggerRef(firmwareVersion);
 }
@@ -407,6 +440,7 @@ async function handleUpdateFileValue(_value: string, option: SelectOption) {
     await controller.value.set_profile_index(option.value as number);
   } catch (error) {
     waitingForUpdate.value = false;
+    loadingBarRef.value?.error();
     message.error(t('main_device_load_failed'));
     console.error('Failed to switch profile', error);
   }
@@ -531,6 +565,7 @@ async function loadDefaultConfig() {
   controller.value.reset_to_default();
   advancedKeys.value = await controller.value.get_advanced_keys();
   keymap.value = await controller.value.get_keymap();
+  keys.value = controller.value.get_keys();
   rgbConfigs.value = await controller.value.get_rgb_configs();
   dynamicKeys.value = await controller.value.get_dynamic_keys();
 }
@@ -555,6 +590,8 @@ async function importConfig() {
       rgbBaseConfig.value = configData.rgbBaseConfig;
       rgbConfigs.value.forEach((item, index) => { rgbConfigs.value[index] = configData.rgbConfigs[index]; });
       dynamicKeys.value.forEach((item, index) => { dynamicKeys.value[index] = configData.dynamicKeys[index]; });
+      // 导入把高级键换成了新对象，键表视图要跟着重建（get_keys 会顺带重排 id）。
+      if (controller.value) keys.value = controller.value.get_keys();
       mapDynamicKey(keymap.value, dynamicKeys.value);
     } else {
       message.error(t('main_device_mistatch')); return;
@@ -699,6 +736,10 @@ const selectionMode = computed(() => {
 
 <template>
   <n-layout style="display: flex; flex-direction: column;  height: 100%; width: 100%;">
+    <n-loading-bar-provider
+      ref="loadingBarRef"
+      :to="false"
+      container-style="position: absolute; z-index: 10;" />
     <n-layout-header class="header" bordered>
       <n-flex justify="space-between" :align="'center'" style="width: 100%;">
   
@@ -706,16 +747,15 @@ const selectionMode = computed(() => {
 
           <n-button 
             @click="connectCommand" 
-            :disabled="(!isConnected && (!controller || props.devicePresent === false)) || isDemo || savingConfiguration"
-            :type="isConnected ? 'error' : 'primary'" 
-            :secondary="isConnected"
+            :disabled="(!isConnected && (!controller || props.devicePresent === false)) || isDemo || savingConfiguration || waitingForUpdate"
+            :type="isConnected && configLoaded ? 'error' : 'primary'" 
+            :secondary="isConnected && configLoaded"
             style="transition: all 0.3s;"
-            :loading="waitingForUpdate"
           >
-            <SmoothSpan :text="isDemo ? t('demo_mode', '演示模式') : (isConnected ? t('toolbar_disconnect') : t('toolbar_connect'))" />
+            <SmoothSpan :text="isDemo ? t('demo_mode', '演示模式') : (isConnected && configLoaded ? t('toolbar_disconnect') : t('toolbar_connect'))" />
           </n-button>
         
-          <n-button @click="applyCommand" :disabled="!isReady" :loading="savingConfiguration">
+          <n-button @click="applyCommand" :disabled="!isReady">
             {{ t('toolbar_apply') }}
           </n-button>
           <n-button  v-if="files.length > 0" @click="controller?.flash();" :disabled="!isReady">

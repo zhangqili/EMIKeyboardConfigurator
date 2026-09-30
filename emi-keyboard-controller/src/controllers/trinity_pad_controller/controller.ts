@@ -1,7 +1,6 @@
 import { LibampKeyboardController } from '../libamp_keyboard_controller/controller';
 import { IAdvancedKey, IKeyboardController, IRGBConfig, KeyMode, CalibrationMode, RGBMode, Keycode, KeyModifier, AdvancedKey, MouseKeycode, LayerControlKeycode, KeyboardController, DynamicKeyType, DynamicKeyStroke4x4, DynamicKeyModTap, DynamicKeyToggleKey, DynamicKeyMutex, DynamicKey, IDynamicKey, RGBBaseConfig, ScriptLevel, MacroAction, detectHIDDevice } from './../../interface';
-
-const layout = `[["0","1","2","3"]]`;
+import layout from './keyboard_layout.json?raw';
 
 export class TrinityPadController  extends LibampKeyboardController {
     ADVANCED_KEY_NUM: number = 4;

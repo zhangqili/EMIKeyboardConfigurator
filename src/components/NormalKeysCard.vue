@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, type PropType, type Ref } from "vue";
 import { NCard } from "naive-ui";
+import { useI18n } from "vue-i18n";
 import * as ekc from "emi-keyboard-controller";
 import PlainKey from "./PlainKey.vue";
 import { DynamicKeyToKeyName, KeyConfig, keyCodeToString, oscilloscopeLineColors } from "@/apis/utils";
@@ -14,6 +15,8 @@ interface KeyboardContext {
   currentLayerIndex: Ref<number>;
   tabSelection: Ref<string | null>;
   statistics: Ref<ekc.IStatistics>;
+  /** 按绝对 id 索引的整张键表：普通按键就是其中的数字键（固件里的 Key）。 */
+  keys: Ref<ekc.IKey[]>;
 }
 
 const {
@@ -22,10 +25,13 @@ const {
   dynamicKeys,
   currentLayerIndex,
   tabSelection,
-  statistics
+  statistics,
+  // 本组件的 computed 里有个同名的局部数组 keys（键帽输出），这里改名避免遮蔽。
+  keys: keyTable
 } = inject<KeyboardContext>('keyboardContext')!;
 
 const store = useMainStore();
+const { t } = useI18n();
 
 const props = defineProps({
   /** 当前选中的按键 id，仅用于高亮（例如动态键的目标键、示波器正在分析的键）。 */
@@ -63,27 +69,12 @@ function toUint16Hex(num: number): string {
   return "0x" + (num & 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
 }
 
-/** 键位名：普通按键把修饰键放前面（"Ctrl A"），集合类按键把类别放前面（"Gamepad Up"）。 */
-function keyDisplayName(binding: number): string {
-  if (binding === undefined) return "";
-  const code = binding & 0xFF;
-  if (code === ekc.Keycode.DynamicKey) {
-    const dynamicKey = dynamicKeys.value[(binding >> 8) & 0xFF];
-    const type = dynamicKey ? DynamicKeyToKeyName[dynamicKey.type as ekc.DynamicKeyType] : undefined;
-    return (type ?? "").trim() || `Dynamic Key ${(binding >> 8) & 0xFF}`;
-  }
-  const { mainString, subString } = keyCodeToString(binding);
-  const main = mainString.trim();
-  const sub = subString.trim();
-  const parts = (code < ekc.Keycode.ExSel || code === ekc.Keycode.KeyTransparent) ? [main, sub] : [sub, main];
-  return parts.filter(part => part !== "").join(" ");
-}
-
 /**
- * 普通按键真正参与操作的页面：映射、动态按键、调试、示波器、统计信息。
- * 这些页面里按键显示各自对应的信息；其它页面只显示编号并且禁用。
+ * 普通按键真正参与操作的页面：映射、动态按键、宏、调试、示波器、统计信息。
+ * 这些页面里按键显示各自对应的信息（宏页面与键盘上的键位一致，只展示映射内容）；
+ * 其它页面只显示编号并且禁用。
  */
-const ACTIVE_TABS = ['KeymapPanel', 'DynamicKeyPanel', 'DebugPanel', 'OscilloscopePanel', 'StatisticsPanel'];
+const ACTIVE_TABS = ['KeymapPanel', 'DynamicKeyPanel', 'MacroPanel', 'DebugPanel', 'OscilloscopePanel', 'StatisticsPanel'];
 const isActive = computed(() => ACTIVE_TABS.includes(tabSelection.value ?? ''));
 
 /** 统计视图：设备读回的每个键触发次数，尚未读取到时为空数组。 */
@@ -105,7 +96,6 @@ const normalKeys = computed(() => {
   const tab = tabSelection.value;
   const theme: 'light' | 'dark' = store.themeName === 'light' ? 'light' : 'dark';
   const highest = Math.max(1, statisticsHighest.value);
-  const baseLayer = keymap.value?.[0];
   const keys: { id: number; labels: string[]; tooltip: string[]; color?: string }[] = [];
   for (let id = 0; id < layer.length; id++) {
     if (layoutIds.has(id)) continue;
@@ -114,37 +104,61 @@ const normalKeys = computed(() => {
     // 编号默认显示（统计视图读到读数后，位置让给触发次数）
     labels[0] = id.toString();
     let color: string | undefined;
-    let name = keyDisplayName(binding);
     const tooltip: string[] = [`ID: ${id}`];
+    /** 统计视图：与 Key.vue 一致，只有读到设备读数时键帽和提示才按统计信息展示。 */
+    const statisticsMode = active && tab === 'StatisticsPanel' && hasStatistics.value;
     if (active) {
-      if (tab === 'KeymapPanel' || tab === 'DynamicKeyPanel') {
-        // 映射 / 动态按键：显示当前层该键绑定到什么
-        labels[6] = name;
-        tooltip.push(name);
+      if (tab === 'KeymapPanel' || tab === 'DynamicKeyPanel' || tab === 'MacroPanel') {
+        // 映射 / 动态按键 / 宏：与键盘上的键位一致——按映射内容分两行（动态键为类型 + 编号），不显示按键编号
+        const dynamicKeyIndex = (binding >> 8) & 0xFF;
+        if ((binding & 0xFF) === ekc.Keycode.DynamicKey) {
+          const dynamicKey = dynamicKeys.value[dynamicKeyIndex];
+          const type = dynamicKey ? DynamicKeyToKeyName[dynamicKey.type as ekc.DynamicKeyType] : undefined;
+          labels[0] = "";
+          labels[6] = type ?? `Dynamic Key ${dynamicKeyIndex}`;
+          labels[9] = keyCodeToString(binding).mainString;
+        } else {
+          const { mainString, subString } = keyCodeToString(binding);
+          labels[0] = subString;
+          labels[6] = mainString;
+        }
       } else if (tab === 'OscilloscopePanel') {
-        // 示波器：正在分析的键显示通道号，并用波形同色着色
+        // 示波器：与键盘上的键位一致——键帽只显示编号，被分析的键补通道号并用波形同色着色
         const channel = props.selectedKeys.indexOf(id);
         if (channel >= 0) {
           labels[6] = `CH${channel + 1}`;
           color = oscilloscopeLineColors[channel % oscilloscopeLineColors.length];
         }
-        tooltip.push(name);
       } else if (tab === 'StatisticsPanel') {
-        // 统计信息：显示触发次数，并按使用频率上色；键位名取基础层，计数与物理键一一对应
+        // 统计信息：键帽只放次数（尚未读到读数时仍是编号），并按使用频率上色
         const count = statisticsCounts.value[id] ?? 0;
-        name = keyDisplayName(baseLayer?.[id] ?? binding);
         if (hasStatistics.value) {
           labels[0] = formatCount(count);
         }
-        labels[6] = name;
         if (count > 0) {
           color = statisticsHeatColor(count / highest, store.themePrimaryColor, theme);
         }
-        tooltip.push(name, `${formatCount(count)}`);
+      } else if (tab === 'DebugPanel') {
+        const key = keyTable.value[id];
+        if (key) {
+          labels[6] = key.state ? 'ON' : 'OFF';
+        }
       }
-      // 调试面板：固件只上报高级键的模拟量，这里除编号外没有可显示的数据
     }
-    tooltip.push(`Keycode: ${toUint16Hex(binding)}`);
+    // 提示内容与键盘上的键位一致：逐行列出键帽上的标签（统计视图跳过次数那一行），
+    // 且只有映射 / 动态按键面板附加 Keycode
+    labels.forEach((label, index) => {
+      if (statisticsMode && index === 0) return;
+      if (label && label.trim() !== "") {
+        tooltip.push(label.replace(/\t/g, " "));
+      }
+    });
+    if ((tab === 'KeymapPanel' || tab === 'DynamicKeyPanel') && binding) {
+      tooltip.push(`Keycode:  ${toUint16Hex(binding)}`);
+    }
+    if (statisticsMode) {
+      tooltip.push(`${t('statistics_panel_column_count')}: ${formatCount(statisticsCounts.value[id] ?? 0)}`);
+    }
     keys.push({ id, labels, color, tooltip });
   }
   return keys;
