@@ -21,7 +21,13 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      /*
+       * 与 vite.config.ts 的 resolve.dedupe 对应：扩展页面的 .d.ts 来自 link: 的
+       * emi-keyboard-controller，而它自己也装了 vue。若不固定，TS 会为它加载第二份
+       * vue 类型，Ref 的 unique symbol 品牌不一致，DevicePageContext 直接不可赋值。
+       */
+      "vue": ["./node_modules/vue"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],

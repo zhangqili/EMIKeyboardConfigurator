@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { NButton, NModal, NCard, NScrollbar } from 'naive-ui';
+import { NButton, NModal, NCard } from 'naive-ui';
+import { useI18n } from 'vue-i18n';
 import KeySelector from './KeySelector.vue';
-import { keyCodeToKeyName, keyCodeToStringLabels } from "@/apis/utils"; // 假设你有这个工具
+import KeyTracker from './KeyTracker.vue';
+import PlainKey from './PlainKey.vue';
+import KeyBindingDisplay from './KeyBindingDisplay.vue';
+import { getKeyBindingDisplay } from './keyBindingDisplay';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   value: number,
   x: number
 }>();
+
+const displayKeyItem = computed(() => getKeyBindingDisplay(props.value, t));
 
 const emit = defineEmits<{
   (e: 'update:value', value: number): void
@@ -30,18 +38,16 @@ watch(showModal, (isOpen) => {
     }
   }
 });
-
-const displayKeyName = computed(() => {
-  const code = props.value & 0xFF;
-  // 简单显示，建议使用你的 keyCodeToKeyName(code)
-  return code === 0 ? "点击配置" : `Key: ${code}`;
-});
 </script>
 
 <template>
     <PlainKey :width="1" :height="1" :x="x"
-      :labels="keyCodeToStringLabels(props.value)"
-      @click="showModal = true"></PlainKey>
+      @click="showModal = true">
+      <KeyBindingDisplay :item="displayKeyItem" />
+      <template #popover>
+        <KeyBindingDisplay :item="displayKeyItem" tooltip />
+      </template>
+    </PlainKey>
 
     <n-modal 
       v-model:show="showModal"
@@ -49,7 +55,7 @@ const displayKeyName = computed(() => {
     >
       <n-card
         style="width: 900px; max-width: 95vw; height: 85vh; display: flex; flex-direction: column;"
-        title="按键配置"
+        :title="t('key_config_title')"
         :bordered="false"
         size="huge"
         role="dialog"
@@ -61,15 +67,13 @@ const displayKeyName = computed(() => {
         </template>
 
         <div style="flex: 1; overflow: hidden; padding: 12px; display: flex; flex-direction: column;" >
-
             <KeyTracker v-model:binding="internalBinding" style="flex-shrink: 0;"></KeyTracker>
             <KeySelector v-model:binding="internalBinding" style="flex: 1; min-height: 0;"/>
-
         </div>
 
         <template #footer>
            <div style="display: flex; justify-content: flex-end;">
-             <n-button type="primary" @click="showModal = false">完成</n-button>
+             <n-button type="primary" @click="showModal = false">{{ t('done') }}</n-button>
            </div>
         </template>
       </n-card>

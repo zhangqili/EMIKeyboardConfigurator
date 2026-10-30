@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LibampKeyboardController } from '../src/controllers/libamp_keyboard_controller/controller';
+import { LibampKeyboardController, SessionCancelledError, TransactionSession } from '../src/controllers/libamp_keyboard_controller/controller';
 import { OholeoKeyboardV2Controller } from '../src/controllers/oholeo_keyboard_v2_controller/controller';
 import { AdvancedKey, KeyboardStatistics, normalizeStatistics } from '../src/interface';
 import {
@@ -22,12 +22,13 @@ const SET = 0x01;
 const RECORD = 0x0e;
 const RECORD_RUNTIME = 0x00;
 const RECORD_KEY_COUNT = 0x01;
+const RECORD_KEY_COUNT_SINCE_BOOT = 0x02;
 
 // 测试侧独立实现的 RECORD 布局，用来交叉校验控制器内的编解码
 const KEY_COUNT_HEADER_SIZE = 6;
 const KEY_COUNT_ENTRY_SIZE = 6;
 const KEY_COUNT_MAX_ENTRIES = 9;
-const RUNTIME_OFFSET = 4;
+const RUNTIME_OFFSET = 12;
 
 function writeKeyCountEntries(packet: Uint8Array, entries: readonly KeyCountEntry[]): void {
   const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
@@ -141,6 +142,7 @@ function statisticsResponder(
   counts: number[],
   runtime: number,
   sent: DecodedFrame[] = [],
+  bootCounts: number[] = [],
 ) {
   return (request: DecodedFrame): Uint8Array => {
     sent.push(request);
@@ -152,6 +154,11 @@ function statisticsResponder(
         writeKeyCountEntries(response, readKeyCountEntries(response).map(entry => ({
           key_index: entry.key_index,
           count: counts[entry.key_index] ?? 0,
+        })));
+      } else if (request.body[0] === RECORD_KEY_COUNT_SINCE_BOOT) {
+        writeKeyCountEntries(response, readKeyCountEntries(response).map(entry => ({
+          key_index: entry.key_index,
+          count: bootCounts[entry.key_index] ?? 0,
         })));
       }
     }
@@ -290,14 +297,206 @@ describe('statistics capability flag', () => {
 
     await controller.read_data();
 
-    // 3 个键位 = 1 个计数包 + 1 个运行时长包
+    // 3 个键位 = 累计计数 + 本次启动计数 + 运行时长
     expect(sent.filter(frame => frame.type === RECORD).map(frame => frame.body[0]))
-      .toEqual([RECORD_KEY_COUNT, RECORD_RUNTIME]);
+      .toEqual([RECORD_KEY_COUNT, RECORD_KEY_COUNT_SINCE_BOOT, RECORD_RUNTIME]);
     expect(controller.get_statistics().key_counts).toEqual([0, 0, 0]);
   });
 });
 
 describe('LibampKeyboardController statistics', () => {
+  it.each(['total', 'boot'] as const)('only reads %s counters and runtime when a scope is selected', async scope => {
+    const controller = makeController();
+    const cachedTotals = new Array(TOTAL_KEY_NUM).fill(100);
+    const cachedBootCounts = new Array(TOTAL_KEY_NUM).fill(2);
+    controller.set_statistics(new KeyboardStatistics({
+      key_counts: cachedTotals, key_counts_since_boot: cachedBootCounts,
+    }));
+    const totals = Array.from({ length: TOTAL_KEY_NUM }, (_, index) => 1000 + index);
+    const bootCounts = Array.from({ length: TOTAL_KEY_NUM }, (_, index) => index * 2);
+    const sent: DecodedFrame[] = [];
+    const responder = statisticsResponder(totals, 9000, sent, bootCounts);
+    wireAutoResponder(controller, request => {
+      const response = responder(request);
+      if (request.body[0] === RECORD_RUNTIME) new DataView(response.buffer).setBigUint64(4, 500n, true);
+      return response;
+    });
+    const updated = vi.fn();
+    controller.addEventListener('updateStatistics', updated);
+
+    const statistics = await controller.read_statistics_for_scope(scope);
+
+    expect(sent.map(frame => frame.body[0])).toEqual([
+      ...new Array(8).fill(scope === 'total' ? RECORD_KEY_COUNT : RECORD_KEY_COUNT_SINCE_BOOT),
+      RECORD_RUNTIME,
+    ]);
+    expect(sent.every(frame => frame.code === GET && frame.type === RECORD)).toBe(true);
+    expect(statistics.key_counts).toEqual(scope === 'total' ? totals : cachedTotals);
+    expect(statistics.key_counts_since_boot).toEqual(scope === 'boot' ? bootCounts : cachedBootCounts);
+    expect(statistics.runtime).toBe(9000);
+    expect(statistics.uptime).toBe(500);
+    expect(controller.get_statistics()).toBe(statistics);
+    expect(updated).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates the newly selected scope while keeping the last reading of the previous scope', async () => {
+    const controller = makeController(3);
+    const sent: DecodedFrame[] = [];
+    wireAutoResponder(controller, statisticsResponder([100, 200, 300], 9000, sent, [1, 2, 3]));
+
+    await controller.read_statistics_for_scope('total');
+    await controller.read_statistics_for_scope('boot');
+
+    expect(sent.map(frame => frame.body[0])).toEqual([
+      RECORD_KEY_COUNT, RECORD_RUNTIME, RECORD_KEY_COUNT_SINCE_BOOT, RECORD_RUNTIME,
+    ]);
+    expect(controller.get_statistics()).toMatchObject({
+      key_counts: [100, 200, 300], key_counts_since_boot: [1, 2, 3],
+    });
+  });
+
+  it('reads paged boot counts independently of the persisted totals', async () => {
+    const controller = makeController();
+    const totals = Array.from({ length: TOTAL_KEY_NUM }, (_, index) => 1000 + index);
+    const bootCounts = Array.from({ length: TOTAL_KEY_NUM }, (_, index) => index * 2);
+    bootCounts[TOTAL_KEY_NUM - 1] = 0xffffffff;
+    const sent: DecodedFrame[] = [];
+    wireAutoResponder(controller, statisticsResponder(totals, 9000, sent, bootCounts));
+    const updated = vi.fn();
+    controller.addEventListener('updateStatistics', updated);
+
+    const statistics = await controller.read_statistics();
+
+    expect(statistics.key_counts).toEqual(totals);
+    expect(statistics.key_counts_since_boot).toEqual(bootCounts);
+    expect(sent.map(frame => frame.body[0])).toEqual([
+      ...new Array(8).fill(RECORD_KEY_COUNT),
+      ...new Array(8).fill(RECORD_KEY_COUNT_SINCE_BOOT),
+      RECORD_RUNTIME,
+    ]);
+    expect(sent.every(frame => frame.code === GET)).toBe(true);
+    expect(readKeyCountEntries(framePacket(sent[8]))).toEqual(
+      Array.from({ length: 9 }, (_, key_index) => ({ key_index, count: 0 })),
+    );
+    expect(updated).toHaveBeenCalledTimes(1);
+  });
+
+
+  it('accepts supported boot counters when all keys have zero presses', async () => {
+    const controller = makeController(3);
+    wireAutoResponder(controller, statisticsResponder([100, 200, 300], 4000, [], [0, 0, 0]));
+    expect((await controller.read_statistics()).key_counts_since_boot).toEqual([0, 0, 0]);
+  });
+
+
+  it('propagates session cancellation while reading boot counters', async () => {
+    const controller = makeController(3);
+    const session = new TransactionSession('statistics');
+    session.cancel('profile changed');
+    wireAutoResponder(controller, statisticsResponder([1, 2, 3], 5000));
+    await expect(controller.read_key_counts_since_boot(session)).rejects.toBeInstanceOf(SessionCancelledError);
+  });
+
+  it('rejects a statistics read when the boot counter request times out', async () => {
+    vi.useFakeTimers();
+    const controller = makeController(3);
+    const responder = statisticsResponder([7, 8, 9], 5000);
+    wireAutoResponder(controller, request => request.body[0] === RECORD_KEY_COUNT_SINCE_BOOT
+      ? undefined : responder(request));
+    const reading = controller.read_statistics();
+    const rejected = expect(reading).rejects.toThrow('Timeout waiting for packet');
+    await vi.advanceTimersByTimeAsync(201);
+    await rejected;
+  });
+
+  it('merges unsolicited boot counters without overwriting totals or uptime', () => {
+    const controller = makeController(3);
+    controller.set_statistics(new KeyboardStatistics({
+      runtime: 1000, uptime: 200, key_counts: [50, 60, 70], key_counts_since_boot: [1, 2, 3],
+    }));
+    const device = wireInput(controller);
+    const bootPacket = statisticsPacket(RECORD_KEY_COUNT_SINCE_BOOT);
+    writeKeyCountEntries(bootPacket, [{ key_index: 1, count: 4 }]);
+    device.emitInput(bootPacket);
+    const totalPacket = statisticsPacket(RECORD_KEY_COUNT);
+    writeKeyCountEntries(totalPacket, [{ key_index: 1, count: 62 }]);
+    device.emitInput(totalPacket);
+    const runtimePacket = statisticsPacket(RECORD_RUNTIME);
+    writeRuntime(runtimePacket, 1100);
+    new DataView(runtimePacket.buffer).setBigUint64(4, 300n, true);
+    device.emitInput(runtimePacket);
+
+    expect(controller.get_statistics()).toMatchObject({
+      runtime: 1100, uptime: 300, key_counts: [50, 62, 70], key_counts_since_boot: [1, 4, 3],
+    });
+  });
+
+  it('rereads boot counters after writing totals without writing the boot baseline', async () => {
+    const controller = makeController(3);
+    const sent: DecodedFrame[] = [];
+    wireAutoResponder(controller, statisticsResponder([0, 0, 0], 0, sent, [0xfffffff0, 0, 5]));
+
+    await controller.reset_statistics();
+
+    expect(controller.get_statistics().key_counts).toEqual([0, 0, 0]);
+    expect(controller.get_statistics().key_counts_since_boot).toEqual([0xfffffff0, 0, 5]);
+    expect(sent.map(frame => [frame.code, frame.body[0]])).toEqual([
+      [SET, RECORD_KEY_COUNT], [SET, RECORD_RUNTIME], [GET, RECORD_KEY_COUNT_SINCE_BOOT],
+    ]);
+  });
+
+  it('copies boot counter arrays when constructing and normalizing statistics', () => {
+    const counts = [1, 2, 3];
+    const statistics = new KeyboardStatistics({ key_counts_since_boot: counts });
+    const normalized = normalizeStatistics(statistics);
+    counts[0] = 99;
+    statistics.key_counts_since_boot[1] = 88;
+    expect(normalized.key_counts_since_boot).toEqual([1, 2, 3]);
+    expect(new KeyboardStatistics().key_counts_since_boot).toEqual([]);
+  });
+
+  it('reads boot uptime independently of the persisted runtime and preserves it on reset', async () => {
+    const controller = makeController(3);
+    const responder = statisticsResponder([1, 2, 3], 900000);
+    wireAutoResponder(controller, request => {
+      const response = responder(request);
+      if (request.code === GET && request.body[0] === RECORD_RUNTIME) {
+        // uptime(4..11), persisted runtime(12..19).
+        new DataView(response.buffer).setBigUint64(4, 12345n, true);
+      }
+      return response;
+    });
+
+    const statistics = await controller.read_statistics();
+    expect(statistics.runtime).toBe(900000);
+    expect(statistics.uptime).toBe(12345);
+    await controller.reset_statistics();
+    expect(controller.get_statistics().runtime).toBe(0);
+    expect(controller.get_statistics().uptime).toBe(12345);
+  });
+
+  it('reads zero uptime without a validity marker', async () => {
+    const controller = makeController(1);
+    const responder = statisticsResponder([0], 1000);
+    wireAutoResponder(controller, responder);
+    const statistics = await controller.read_statistics();
+    expect(statistics.uptime).toBe(0);
+    expect(statistics.runtime).toBe(1000);
+  });
+
+  it('preserves uptime when unsolicited key counters arrive', () => {
+    const controller = makeController(3);
+    const device = wireInput(controller);
+    const packet = statisticsPacket(RECORD_RUNTIME);
+    writeRuntime(packet, 100000);
+    new DataView(packet.buffer).setBigUint64(4, 0x100000001n, true);
+    device.emitInput(packet);
+    const counters = statisticsPacket(RECORD_KEY_COUNT);
+    writeKeyCountEntries(counters, [{ key_index: 0, count: 1 }]);
+    device.emitInput(counters);
+    expect(controller.get_statistics().uptime).toBe(0x100000001);
+  });
+
   it('reads runtime and paged key counts and caches them', async () => {
     const controller = makeController();
     const counts = Array.from({ length: TOTAL_KEY_NUM }, (_, index) => index * 3);
@@ -309,9 +508,10 @@ describe('LibampKeyboardController statistics', () => {
 
     const statistics = await controller.read_statistics();
 
-    expect(sent).toHaveLength(9);
+    expect(sent).toHaveLength(17);
     expect(sent.slice(0, 8).map(frame => frame.body[0])).toEqual(new Array(8).fill(RECORD_KEY_COUNT));
-    expect(sent[8].body[0]).toBe(RECORD_RUNTIME);
+    expect(sent.slice(8, 16).map(frame => frame.body[0])).toEqual(new Array(8).fill(RECORD_KEY_COUNT_SINCE_BOOT));
+    expect(sent[16].body[0]).toBe(RECORD_RUNTIME);
     expect(sent.every(frame => frame.code === GET && frame.type === RECORD)).toBe(true);
     // 第一页带上 0..8 号按键索引，计数字段由固件填充
     expect(readKeyCountEntries(framePacket(sent[0]))).toEqual(
@@ -334,8 +534,8 @@ describe('LibampKeyboardController statistics', () => {
       const request = decodeFrame(report);
       const response = responseFor(request);
       if (request.body[0] === RECORD_RUNTIME) {
-        // code(0) id(1) type(2) sub_cmd(3) runtime(4..11)
-        new DataView(response.buffer).setBigUint64(4, 5000n, true);
+        // code(0) id(1) type(2) sub_cmd(3) uptime(4..11) runtime(12..19)
+        new DataView(response.buffer).setBigUint64(12, 5000n, true);
       } else {
         // length(4..5) 然后每项 key_index(2) + count(4)
         const view = new DataView(response.buffer);
@@ -360,7 +560,7 @@ describe('LibampKeyboardController statistics', () => {
 
     await controller.reset_statistics();
 
-    expect(sent).toHaveLength(9);
+    expect(sent).toHaveLength(17);
     expect(sent.slice(0, 8).every(frame => frame.code === SET && frame.body[0] === RECORD_KEY_COUNT)).toBe(true);
     expect(sent[8].code).toBe(SET);
     expect(sent[8].body[0]).toBe(RECORD_RUNTIME);

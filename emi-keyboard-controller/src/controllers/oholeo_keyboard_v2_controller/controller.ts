@@ -2,6 +2,10 @@ import { LibampKeyboardController } from '../libamp_keyboard_controller/controll
 import { IAdvancedKey, IKeyboardController, IRGBConfig, KeyMode, CalibrationMode, RGBMode, Keycode, KeyModifier, AdvancedKey, KeyboardKeycode, LayerControlKeycode, KeyboardController, DynamicKey, DynamicKeyType, DynamicKeyStroke4x4, DynamicKeyModTap, DynamicKeyToggleKey, DynamicKeyMutex, IDynamicKey, IDynamicKeyStroke4x4, IDynamicKeyModTap, IDynamicKeyToggleKey, IDynamicKeyMutex, RGBBaseConfig,ConsumerKeycode, ScriptLevel, MacroAction, detectHIDDevice, ScriptKeycode, BootloaderFeature } from '../../interface';
 import { detectUSBDevice } from '../../dfu/web-dfu';
 import type { USBDevice } from '../../dfu/webusb-types';
+import type { ControllerMenuItem } from '../../controllerMenu';
+import { OHOLEO_V2_PAGES } from './menuManifest';
+import { BeepConfig, normalizeBeepConfig, encodeBeepPacket, decodeBeepPacket, USER_BEEP_SET_CONFIG, USER_BEEP_GET_CONFIG } from './beep';
+import type { IBeepConfig } from './beep';
 
 import layout from './keyboard_layout.json?raw';
 import markdown from './README.md?raw';
@@ -9,6 +13,103 @@ import markdown from './README.md?raw';
 export class OholeoKeyboardV2Controller extends LibampKeyboardController {
     ADVANCED_KEY_NUM: number = 69;
     profile_number:number = 4;
+    /** 本地编辑缓存；页面自动调用 apply_beep_config() 应用到设备，重启恢复默认。 */
+    beep_config: BeepConfig = new BeepConfig();
+    private beepDevice: HIDDevice | undefined;
+    private beepGeneration = 0;
+    private beepNextId = 1;
+    private beepQueue: Promise<void> = Promise.resolve();
+    private beepPending?: {
+        type: number;
+        id: number;
+        generation: number;
+        resolve: (config: BeepConfig) => void;
+        reject: (error: Error) => void;
+        timer: ReturnType<typeof setTimeout>;
+    };
+
+    private handleBeepReport = (event: HIDInputReportEvent): void => {
+        const packet = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+        const pending = this.beepPending;
+        if (!pending || pending.generation !== this.beepGeneration ||
+            packet[0] !== 0xFF || packet[1] !== pending.type || packet[2] !== pending.id) return;
+        const config = decodeBeepPacket(packet);
+        if (!config) return;
+        clearTimeout(pending.timer);
+        this.beepPending = undefined;
+        this.beep_config = config;
+        pending.resolve(new BeepConfig(config));
+    };
+
+    override async connect(device: HIDDevice): Promise<boolean> {
+        this.disconnect();
+        const generation = this.beepGeneration;
+        const connected = await super.connect(device);
+        if (generation !== this.beepGeneration) return false;
+        if (connected && this.device === device) {
+            this.beepDevice = device;
+            device.addEventListener('inputreport', this.handleBeepReport);
+        }
+        return connected;
+    }
+
+    override disconnect(): void {
+        this.beepGeneration++;
+        this.beepDevice?.removeEventListener('inputreport', this.handleBeepReport);
+        this.beepDevice = undefined;
+        if (this.beepPending) {
+            clearTimeout(this.beepPending.timer);
+            this.beepPending.reject(new Error('Device disconnected'));
+            this.beepPending = undefined;
+        }
+        // Old queued requests retain their generation and fail before sending.
+        this.beepQueue = Promise.resolve();
+        super.disconnect();
+    }
+
+    private requestBeepConfig(type: number, config?: IBeepConfig): Promise<BeepConfig> {
+        const generation = this.beepGeneration;
+        const device = this.beepDevice;
+        const snapshot = config ? normalizeBeepConfig(config) : undefined;
+        const request = this.beepQueue.then(() => {
+            if (!device || device !== this.device || !device.opened || generation !== this.beepGeneration) {
+                throw new Error('Device is not connected');
+            }
+            const id = this.beepNextId;
+            this.beepNextId = id === 255 ? 1 : id + 1;
+            const packet = encodeBeepPacket(type, id, snapshot);
+            return new Promise<BeepConfig>((resolve, reject) => {
+                const fail = (error: Error): void => {
+                    if (this.beepPending?.generation === generation && this.beepPending.id === id) {
+                        clearTimeout(this.beepPending.timer);
+                        this.beepPending = undefined;
+                        reject(error);
+                    }
+                };
+                const timer = setTimeout(() => fail(new Error('Buzzer configuration request timed out')), 1000);
+                this.beepPending = { type, id, generation, resolve, reject, timer };
+                try {
+                    void device.sendReport(0, packet as BufferSource).catch(error => {
+                        fail(error instanceof Error ? error : new Error(String(error)));
+                    });
+                } catch (error) {
+                    fail(error instanceof Error ? error : new Error(String(error)));
+                }
+            });
+        });
+        this.beepQueue = request.then(() => undefined, () => undefined);
+        return request;
+    }
+
+    /** 读取设备当前的全局按键蜂鸣配置。 */
+    read_beep_config(): Promise<BeepConfig> {
+        return this.requestBeepConfig(USER_BEEP_GET_CONFIG);
+    }
+
+    /** 应用参数快照到运行时，不改变使能开关、不写入 Flash。 */
+    apply_beep_config(config: IBeepConfig = this.beep_config): Promise<BeepConfig> {
+        return this.requestBeepConfig(USER_BEEP_SET_CONFIG, config);
+    }
 
     constructor() {
         super();
@@ -101,9 +202,25 @@ export class OholeoKeyboardV2Controller extends LibampKeyboardController {
         ];
         this.dynamic_keys = Array(32).fill(null).map(() => (new DynamicKey()));;
         this.macros = Array(4).fill(Array(128).fill(new MacroAction()));
+        this.beep_config = new BeepConfig();
     }
     get_layout_labels(): string[][] {
         return [["Spilt backspace"],["Spilt spacebar"]];
+    }
+
+    /** 为配置器提供本型号的扩展页面（声明在本目录 menuManifest.ts，实现在本目录 pages/ 下）。 */
+    override get_menu_items(): ControllerMenuItem[] {
+        return OHOLEO_V2_PAGES;
+    }
+
+    /** 获取本地编辑缓存；读取设备请用 read_beep_config()。 */
+    get_beep_config(): IBeepConfig {
+        return this.beep_config;
+    }
+
+    /** 写入本地编辑缓存；页面监听参数变化后自动下发。 */
+    set_beep_config(config: IBeepConfig): void {
+        this.beep_config = normalizeBeepConfig(config);
     }
 
     get_readme_markdown(): string {

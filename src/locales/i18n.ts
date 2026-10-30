@@ -27,4 +27,12 @@ export function setI18nLanguage(locale: string): void {
   //document.querySelector('html')?.setAttribute('lang', locale);
 }
 
+/**
+ * 组件外（渲染函数、注册表、错误兜底等）取文案的入口。
+ * 组件内仍然用 `useI18n()`；这里为了兼容 legacy/composition 两种 global 类型做一次收窄。
+ */
+export function translate(key: string): string {
+  return (i18n.global.t as unknown as (key: string) => string)(key);
+}
+
 export const i18n = setupI18n()

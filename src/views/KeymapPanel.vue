@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import KeyTracker from '@/components/KeyTracker.vue';
 import KeySelector from '@/components/KeySelector.vue';
+import OsKeyMonitor from '@/components/OsKeyMonitor.vue';
 
 /** 当前待写入的键值：由 KeyTracker / KeySelector 选择，键盘渲染区（含左侧普通按键卡片）按下按键时写入 keymap。 */
 const keyBinding = defineModel<number>("keyBinding", {

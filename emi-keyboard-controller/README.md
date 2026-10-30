@@ -128,7 +128,7 @@ Every controller implements `IKeyboardController`. Constructors populate a model
 | Macros | `get_macros()` / `set_macros()` | `IMacroAction[][]`; each action contains a delay and a `KeyboardKeyEvent`. |
 | Scripts | `get_script_source()`, `get_script_bytecode()` / matching setters | Availability is determined by `get_feature().script_level`. |
 | Configuration profiles | `get_profile_num()`, `get_profile_index()`, `set_profile_index()` | The available number depends on the firmware and controller. |
-| Statistics | `get_statistics()`, `read_statistics()` / `write_statistics()`, `reset_statistics()` | `IStatistics`: total runtime in milliseconds plus one press counter per key index. `set_statistics()` only updates the cache. Optional per model — availability is determined by `get_feature().statistics_flag`. |
+| Statistics | `get_statistics()`, `read_statistics()` / `write_statistics()`, `reset_statistics()` | `IStatistics`: total runtime in milliseconds plus one press counter per key index. Optional `uptime` reports the current boot time in milliseconds derived from `g_keyboard_tick`. The runtime packet contains uptime at bytes 4–11 and total runtime at bytes 12–19; use matching firmware. Resetting statistics does not reset uptime. `key_counts_since_boot` contains per-key counts since boot, paged via RECORD sub-command `0x02`; read failures propagate as errors. Firmware derives these counters by subtracting the startup snapshot from the totals. Writes/resets reread them without resetting that snapshot. With current firmware, totals below the startup snapshot cause `uint32_t` underflow in boot counts; the configurator preserves the device-reported values. `read_statistics()` reads both counter types; `read_statistics_for_scope('total' | 'boot')` reads only the selected counters plus runtime, preserving the other cached counters. The statistics panel uses full reads for manual sync and scoped reads for realtime refresh. `set_statistics()` only updates the cache. Optional per model — availability is determined by `get_feature().statistics_flag`. |
 | Layout and product information | `get_layout_json()`, `get_layout_labels()`, `get_readme_markdown()` | Used by configurators to render the layout, optional layout labels, and product information. |
 
 Common operations include:
@@ -155,6 +155,120 @@ Controllers extend `EventTarget`. Register listeners before `connect()` to avoid
 | `deviceDisconnected` | None | The browser reported that the active HID device was physically disconnected. |
 
 For example, after `updateDebugData`, a debug panel can read the relevant items from `get_keys()[id]`. The event only identifies the updated indices; the controller cache already holds the updated state. Analog keys expose `raw` / `filtered_raw` / `value`, digital keys only `state` / `report_state`.
+
+## Providing configurator pages
+
+A controller can contribute its own menu entries and pages to a configurator. The controller only **declares** them; the page implementations ship as prebuilt Vue components under the `emi-keyboard-controller/pages` subpath.
+
+### 1. Declare the pages
+
+`get_menu_items()` is synchronous, returns plain data, and defaults to `[]`, so existing models need no changes:
+
+```ts
+import type { ControllerMenuItem } from 'emi-keyboard-controller';
+
+export const EXAMPLE_PAGES: ControllerMenuItem[] = [
+  {
+    kind: 'page',
+    id: 'example.analog-tuning',
+    title: { en: 'Analog Tuning', zh: '模拟轴批量调校' },
+    icon: 'tune',            // semantic name; the host maps it to an icon component
+    order: 1100,             // built-in panels use 0..999
+    // `requires` defaults to 'always': the page is visible before connecting too,
+    // so it must handle the empty state itself. Only pages that truly need device
+    // data should narrow this to 'connection' or 'configuration'.
+    available: ctx => ctx.feature.advanced_key_flag,
+  },
+];
+
+// In the concrete controller:
+override get_menu_items(): ControllerMenuItem[] {
+  return EXAMPLE_PAGES;
+}
+```
+
+Rules:
+
+- Synchronous plain data only: no components, URLs, or executable strings.
+- Availability is controlled by `requires`, which **defaults to `'always'`: extension pages are visible before the keyboard is connected**. Such a page must handle the empty state itself through `ctx.state.isConnected` (and `isReady`): `ctx.state` then holds the controller's default cache, so the sample page renders it with a notice that the values will be replaced by the device configuration once connected. Narrow it to `'connection'` (HID open) or `'configuration'` (connected and configuration loaded) only when the page genuinely cannot work without device data.
+- Extra conditions go into `available(ctx)`, a pure function of the host snapshot (`connected`, `configLoaded`, `ready`, `feature`, `firmwareVersion`, `locale`). Reading controller state instead would stop the menu from refreshing.
+- `kind: 'action'` entries run `run(ctx)` instead of opening a page; `ctx` offers `confirm()` and `notify()`, keeping the library free of UI-framework dependencies. The types and merge rules are ready, but **the current configurator host renders `kind: 'page'` only**: declaring an action logs a one-time warning and is otherwise ignored.
+- Layout convention: one folder per model, with both the declaration and the implementation next to the controller.
+
+  ```text
+  src/controllers/<model>/
+    controller.ts         the controller
+    menuManifest.ts       page descriptors (plain data; compiled by tsc, imported by the controller)
+    pages/
+      index.ts            the model's loader map (imports .vue; compiled by Vite only)
+      <page>/Xxx.vue      the page implementation
+  src/pages/index.ts      aggregator: merges every model's loader map into DEVICE_PAGES
+  ```
+
+  ⚠ `menuManifest.ts` **must stay outside `pages/`**: the whole `pages` subtree is excluded from tsc (it contains `.vue`), while the controller imports the descriptors, so they have to be ordinary `.ts`. Put pages shared by several models under `src/pages/<name>/` and reference them with `component: '<shared key>'`.
+
+### 2. Implement the page
+
+Pages live in `src/controllers/<model>/pages/<page>/` and receive `DevicePageProps`:
+
+| Prop | Meaning |
+| --- | --- |
+| `controller` | The host's controller instance; use the regular `IKeyboardController` API. |
+| `deviceName`, `isDemo` | Host context. |
+| `ctx` | Host capabilities: reactive device state, host UI components, helper functions, `message`, `t`, and `setHooks()` for keyboard interaction. |
+
+```vue
+<script setup lang="ts">
+import { computed } from 'vue';
+import { NCard } from 'naive-ui';
+import { isAdvancedKey } from 'emi-keyboard-controller';
+import type { DevicePageProps } from '../../devicePage';
+
+const props = defineProps<DevicePageProps>();
+props.ctx.setHooks({ selectionMode: 'multiple', onKeyPress: event => { /* ... */ } });
+</script>
+```
+
+Discipline that keeps the package safe:
+
+- Reference the library itself **by package name** (`emi-keyboard-controller`), never by relative path. A relative runtime import is bundled into the page chunk, creating a second copy of `interface.ts` and breaking `instanceof` checks such as `isAdvancedKey()`.
+- `vue`, `naive-ui`, and `vue-i18n` are peer dependencies and stay external; the host provides the single copy (Vite `resolve.dedupe`).
+- Import everything explicitly — the host's auto-import and path aliases do not apply to prebuilt pages — and take host components and helpers from `ctx` instead of host source paths.
+- Type-only relative imports (`../../devicePage`) are fine and are how pages reach types that the package root does not export (for example `LibampKeyboardController`).
+
+### 3. Register and ship
+
+Registration has two levels. The model owns its loader map in `src/controllers/<model>/pages/index.ts`:
+
+```ts
+export const EXAMPLE_DEVICE_PAGES: Record<string, () => Promise<{ default: Component }>> = {
+  'example.analog-tuning': () => import('./analog-tuning/AnalogTuningPanel.vue'),
+};
+```
+
+The root `src/pages/index.ts` only aggregates (one line per new model):
+
+```ts
+export const DEVICE_PAGES: Record<string, () => Promise<{ default: Component }>> = {
+  ...EXAMPLE_DEVICE_PAGES,
+};
+export { EXAMPLE_PAGES } from '../controllers/<model>/menuManifest';
+```
+
+That aggregator (plus the `.vue` files it reaches) is the only part compiled by Vite (`vite.pages.config.mts`); `tsc` skips `src/pages` and every model's `pages` directory, and page declarations come from `vue-tsc -p tsconfig.pages.json`. The output paths are fixed: `dist/pages/index.js`, `dist/pages/chunks/*.js`, `dist/pages/style.css`.
+
+A host consumes the subpath, registers the components it trusts, and imports the extracted stylesheet once:
+
+```ts
+import { DEVICE_PAGES } from 'emi-keyboard-controller/pages';
+import 'emi-keyboard-controller/pages/style.css';
+```
+
+Build commands: `pnpm run build` (cleans `dist/`, then library + pages + declarations), `pnpm run watch` (rebuild while a host dev server runs), `pnpm run typecheck:pages` (page types only), `pnpm run clean`. `test/pages.test.ts` fails when a declared page has no implementation, when a loader is orphaned, when ids collide across models, or when `get_menu_items()` is not synchronous pure data.
+
+Pages also have DOM component tests (`happy-dom` + `@vue/test-utils`, test-only — they never reach the published bundle). For example `test/beep-panel.test.ts` types digit by digit into an input and asserts the value reaches the controller **while typing**: that class of "the input does nothing" bug is invisible to type checking and to pure-function tests (naive-ui's `InputNumber` stops writing back on every keystroke as soon as `precision` / `format` / `parse` is set, and only commits on blur).
+
+**Checklist for a new model**: ① create `src/controllers/<model>/` (`controller.ts`, `keyboard_layout.json`, `README.md`); ② write `menuManifest.ts`; ③ write `pages/index.ts` and the pages; ④ `override get_menu_items()` in the controller; ⑤ export the controller class from the package root `src/index.ts`; ⑥ add one aggregation line in `src/pages/index.ts`. No host-side changes are needed.
 
 ## Advanced libamp single-packet operations
 

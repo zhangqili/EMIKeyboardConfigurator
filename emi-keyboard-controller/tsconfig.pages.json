@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "./dist"
+  },
+  "include": [
+    "src/pages/**/*.ts",
+    "src/pages/**/*.vue",
+    "src/controllers/*/pages/**/*.ts",
+    "src/controllers/*/pages/**/*.vue",
+    "src/vite-env.d.ts"
+  ],
+  "exclude": []
+}

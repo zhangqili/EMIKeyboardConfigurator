@@ -126,7 +126,7 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 | 宏 | `get_macros()` / `set_macros()` | `IMacroAction[][]`，每个动作含延时和 `KeyboardKeyEvent`。 |
 | 脚本 | `get_script_source()`、`get_script_bytecode()` / 对应 setter | 是否可用由设备 `get_feature().script_level` 决定。 |
 | 配置档位 | `get_profile_num()`、`get_profile_index()`、`set_profile_index()` | 具体数量取决于固件和控制器。 |
-| 统计信息 | `get_statistics()`、`read_statistics()` / `write_statistics()`、`reset_statistics()` | `IStatistics`，包含毫秒级累计使用时长和每个键位的触发次数；`set_statistics()` 只更新本地缓存。属于按型号可选的能力，是否可用由 `get_feature().statistics_flag` 决定。 |
+| 统计信息 | `get_statistics()`、`read_statistics()` / `write_statistics()`、`reset_statistics()` | `IStatistics`，包含毫秒级累计使用时长和每个键位的触发次数；可选字段 `uptime` 为 `g_keyboard_tick` 换算的本次上电时长（毫秒）。运行时长包的字节 4–11 为本次时长，字节 12–19 为累计时长，需搭配相同布局的固件。清空统计不会重置本次上电时长。字段 `key_counts_since_boot` 为按物理键位排列的本次启动触发次数，通过 RECORD 子命令 `0x02` 分页读取，读取失败时正常抛出错误。该计数由固件用累计值减去启动快照计算，写入或重置累计值后会重新读取，启动快照本身不会被重置。当前固件中，累计值小于启动快照时，本次计数会发生 `uint32_t` 下溢；上位机保留设备返回值。`read_statistics()` 读取完整统计；`read_statistics_for_scope('total' 或 'boot')` 仅读取所选按键计数及运行时长，保留另一类计数缓存。统计页的手动同步使用完整读取，实时刷新使用所选类型读取。`set_statistics()` 只更新本地缓存。属于按型号可选的能力，是否可用由 `get_feature().statistics_flag` 决定。 |
 | 布局与说明 | `get_layout_json()`、`get_layout_labels()`、`get_readme_markdown()` | 用于配置器渲染键盘布局、可选布局标签和产品说明。 |
 
 常用动作包括：
@@ -152,6 +152,119 @@ document.querySelector("#connect")?.addEventListener("click", () => {
 | `deviceDisconnected` | 无 | 浏览器报告当前 HID 设备物理断开后触发。 |
 
 例如，调试面板可在 `updateDebugData` 后用 `get_keys()[id]` 读取对应项；事件只提供更新索引，实际状态已写入控制器缓存。模拟键带 `raw`/`filtered_raw`/`value`，数字键只有 `state`/`report_state`。
+
+## 为配置器提供扩展页面
+
+控制器可以向配置器贡献自己的菜单项与页面。控制器只负责**声明**，页面的 Vue 实现作为预编译产物随 `emi-keyboard-controller/pages` 子路径分发。
+
+### 1. 声明页面
+
+`get_menu_items()` 同步返回纯数据，基类默认返回 `[]`，因此已有型号无需任何改动：
+
+```ts
+import type { ControllerMenuItem } from 'emi-keyboard-controller';
+
+export const EXAMPLE_PAGES: ControllerMenuItem[] = [
+  {
+    kind: 'page',
+    id: 'example.analog-tuning',
+    title: { en: 'Analog Tuning', zh: '模拟轴批量调校' },
+    icon: 'tune',            // 语义化名字，由宿主映射成图标组件
+    order: 1100,             // 内置面板占用 0..999
+    // requires 缺省 'always'：未连接时这一页也会显示，页面自己处理空状态。
+    // 离不开设备数据的页面才写 'connection' 或 'configuration'。
+    available: ctx => ctx.feature.advanced_key_flag,
+  },
+];
+
+// 具体控制器里：
+override get_menu_items(): ControllerMenuItem[] {
+  return EXAMPLE_PAGES;
+}
+```
+
+规则：
+
+- **同步纯数据**：不含组件、URL 或可执行字符串。
+- 可用时机用 `requires` 表达，**缺省 `'always'`：扩展页在未连接时也会显示**。页面要用 `ctx.state.isConnected`（必要时 `isReady`）自己处理空状态：此时 `ctx.state` 里是控制器的默认缓存，示例页会把它渲染出来并提示"连接后会被设备配置覆盖，请连接后再调整"。确实离不开设备数据的页面，才显式收紧为 `'connection'`（已连接）或 `'configuration'`（已连接且配置读取完成）。
+- 额外可见条件用 `available(ctx)` 表达；`ctx` 是宿主状态的只读快照（`connected`、`configLoaded`、`ready`、`feature`、`firmwareVersion`、`locale`），必须是纯函数——改读控制器内部状态会导致菜单不随连接状态刷新。
+- `kind: 'action'` 的项不打开页面，点击时执行 `run(ctx)`；`ctx` 提供 `confirm()` 与 `notify()`，库因此不依赖任何 UI 框架。**类型与合并规则已就绪，但当前配置器宿主只渲染 `kind: 'page'`**，声明动作项会被忽略并在控制台告警一次。
+- 目录约定：一个型号一个文件夹，声明与实现都跟着型号走——
+
+  ```text
+  src/controllers/<型号>/
+    controller.ts         控制器
+    menuManifest.ts       该型号的页面描述符（纯数据，被 tsc 编译、被控制器 import）
+    pages/
+      index.ts            该型号的 loader 表（引用 .vue，只被 Vite 编译）
+      <page>/Xxx.vue      页面实现
+  src/pages/index.ts      聚合入口：把各型号的 loader 表合并成对外的 DEVICE_PAGES
+  ```
+
+  ⚠ `menuManifest.ts` **必须留在 `pages/` 之外**：`pages/` 整棵子树被 tsc 排除（里面是 `.vue`），而控制器要 import 描述符，声明就必须是 tsc 能编译到的普通 `.ts`。跨型号复用的页面放 `src/pages/<name>/`，描述符里用 `component: '<共享键>'` 引用。
+
+### 2. 实现页面
+
+页面放在 `src/controllers/<型号>/pages/<page>/`，接收 `DevicePageProps`：
+
+| prop | 含义 |
+| --- | --- |
+| `controller` | 宿主当前设备的控制器实例，直接用既有的 `IKeyboardController` API。 |
+| `deviceName`、`isDemo` | 宿主上下文。 |
+| `ctx` | 宿主能力：响应式设备状态、宿主 UI 组件、工具函数、`message`、`t`，以及注册键盘交互的 `setHooks()`。 |
+
+```vue
+<script setup lang="ts">
+import { computed } from 'vue';
+import { NCard } from 'naive-ui';
+import { isAdvancedKey } from 'emi-keyboard-controller';
+import type { DevicePageProps } from '../../devicePage';
+
+const props = defineProps<DevicePageProps>();
+props.ctx.setHooks({ selectionMode: 'multiple', onKeyPress: event => { /* ... */ } });
+</script>
+```
+
+必须守住的纪律：
+
+- 引用库自身**只能写包名**（`emi-keyboard-controller`），不能写相对路径。相对路径的运行时引用会被打进页面 chunk，产生第二份 `interface.ts`，`isAdvancedKey()` 这类 `instanceof` 判断随即失效。
+- `vue`、`naive-ui`、`vue-i18n` 是 peerDependency 且保持 external，由宿主提供唯一实例（Vite `resolve.dedupe`）。
+- 一切显式 import——宿主的 auto-import 与路径别名对预编译页面无效；宿主组件与工具函数从 `ctx` 取，不要引用宿主的源码路径。
+- **类型**的相对导入（`../../devicePage`）是允许的，也是页面拿到包根未导出类型（例如 `LibampKeyboardController`）的唯一方式。
+
+### 3. 注册与分发
+
+注册分两级。型号自己的 loader 表放在 `src/controllers/<型号>/pages/index.ts`：
+
+```ts
+export const EXAMPLE_DEVICE_PAGES: Record<string, () => Promise<{ default: Component }>> = {
+  'example.analog-tuning': () => import('./analog-tuning/AnalogTuningPanel.vue'),
+};
+```
+
+根 `src/pages/index.ts` 只是聚合（新增型号时补一行）：
+
+```ts
+export const DEVICE_PAGES: Record<string, () => Promise<{ default: Component }>> = {
+  ...EXAMPLE_DEVICE_PAGES,
+};
+export { EXAMPLE_PAGES } from '../controllers/<型号>/menuManifest';
+```
+
+`src/pages/index.ts`（含它引用的 `.vue`）是唯一被 Vite 编译的部分（`vite.pages.config.mts`）；tsc 跳过 `src/pages` 与各型号的 `pages` 目录，页面类型声明由 `vue-tsc -p tsconfig.pages.json` 产出。产物固定为 `dist/pages/index.js`、`dist/pages/chunks/*.js`、`dist/pages/style.css`。
+
+宿主通过子路径消费，把组件注册进白名单，并**显式引入**被抽出的样式文件：
+
+```ts
+import { DEVICE_PAGES } from 'emi-keyboard-controller/pages';
+import 'emi-keyboard-controller/pages/style.css';
+```
+
+构建命令：`pnpm run build`（先清空 `dist/`，再编译控制器 + 页面 + 声明）、`pnpm run watch`（宿主 dev 期间持续重建）、`pnpm run typecheck:pages`（只查页面类型）、`pnpm run clean`。`test/pages.test.ts` 会在"声明了却没有实现""有实现却无人声明""多个型号 id 冲突""`get_menu_items()` 不是同步纯数据"时直接失败。
+
+页面本身还有 DOM 组件测试（`happy-dom` + `@vue/test-utils`，只用于测试、不进产物）。例如 `test/beep-panel.test.ts` 会真的往输入框里逐字打字，断言值在**输入过程中**就写回控制器——这类"输入框不生效"的问题类型检查和纯函数测试都抓不到（naive-ui 的 `InputNumber` 一旦传了 `precision` / `format` / `parse` 就不再逐字回写，只能等失焦）。
+
+**新增一个型号的完整清单**：① 建 `src/controllers/<型号>/` 目录（`controller.ts`、`keyboard_layout.json`、`README.md`）；② 写 `menuManifest.ts`；③ 写 `pages/index.ts` 与页面；④ 控制器 `override get_menu_items()`；⑤ 在包根 `src/index.ts` 导出控制器类；⑥ 在 `src/pages/index.ts` 补一行聚合。App 侧无需改动。
 
 ## libamp 单包高级用法
 

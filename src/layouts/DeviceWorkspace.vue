@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, nextTick, computed, h, triggerRef, watch, provide } from "vue";
+import { onMounted, onBeforeUnmount, ref, nextTick, computed, h, markRaw, shallowRef, triggerRef, watch, provide, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import * as kle from "@ijprest/kle-serial";
 import { useMessage, SelectOption, NLayout, NLayoutHeader, NFlex, NButton, NSplit, NScrollbar, NGi, NGrid, NDropdown, NSelect, NColorPicker, NInputNumber, NRadioGroup, NRadioButton, NIcon, NMenu, type LoadingBarProviderInst } from 'naive-ui'
@@ -24,6 +24,8 @@ import FirmwarePanel from "@/views/FirmwarePanel.vue";
 import StatisticsPanel from "@/views/StatisticsPanel.vue";
 import KeyboardRender from "@/components/KeyboardRender.vue";
 import NormalKeysCard from "@/components/NormalKeysCard.vue";
+import KeySelector from "@/components/KeySelector.vue";
+import KeyBadge from "@/components/KeyBadge.vue";
 import cloneDeep from "lodash/cloneDeep";
 import { setI18nLanguage } from "@/locales/i18n";
 import SmoothSpan from '@/components/SmoothSpan.vue';
@@ -34,6 +36,9 @@ import KeyboardRenderToolbar from '@/components/KeyboardRenderToolbar.vue';
 import LayoutSubSelector from "@/components/LayoutSubSelector.vue";
 import { ViewQuiltOutlined } from '@vicons/material'
 import { useLayoutOptionsSync } from '@/devices/layoutOptions';
+import { buildControllerEntries, mergeMenuEntries, type MenuEntry } from '@/devices/controllerMenu';
+import { hasDevicePage, resolveDevicePage } from '@/devices/devicePages';
+import { resolveMenuIcon } from '@/devices/deviceMenuIcons';
 
 type SafeController = Omit<ekc.KeyboardController, 'listeners'>;
 
@@ -71,6 +76,11 @@ const macros = ref<ekc.IMacroAction[][]>([[]]);
 const keyboardConfig = ref<ekc.KeyboardConfig>(new ekc.KeyboardConfig());
 // 统计信息属于设备读数，由 StatisticsPanel 通过 v-model 读写。
 const statistics = ref<ekc.IStatistics>(new ekc.KeyboardStatistics());
+// 统计面板和上方键盘共用范围选择及计数，避免两处显示不同的读数。
+const statisticsCountScope = ref<'total' | 'boot'>('total');
+const statisticsCounts = computed(() => statisticsCountScope.value === 'boot'
+  ? statistics.value.key_counts_since_boot
+  : statistics.value.key_counts);
 
 const keyboardKeys = ref<KeyConfig[]>([]);
 const advancedKeys = ref<ekc.IAdvancedKey[]>([]);
@@ -94,7 +104,8 @@ watch(deviceBusy, (busy) => {
 });
 
 provide('keyboardContext', {
-  keyboardKeys, advancedKeys, keys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics
+  keyboardKeys, advancedKeys, keys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics,
+  statisticsCountScope, statisticsCounts
 });
 
 const latest_version = ref({ major: 0, minor: 1, patch: 0, info: "beta" });
@@ -454,7 +465,21 @@ function applyToAllKeys() {
   }
 }
 
+/** 键盘事件里附带的当前层与绑定，扩展页据此决定怎么处理点击。 */
+function currentKeyEvent(index: number): ekc.DevicePageKeyEvent {
+  return {
+    id: index,
+    layer: currentLayerIndex.value,
+    binding: keymap.value?.[currentLayerIndex.value]?.[index] ?? 0,
+  };
+}
+
 function applyToPressedKey(index: number) {
+  // 扩展页通过注册的钩子接管键盘点击，内置面板继续走下面的 switch。
+  if (isExtensionPage.value) {
+    pageHooks.value?.onKeyPress?.(currentKeyEvent(index));
+    return;
+  }
   let id = index;
   switch (tabSelection.value) {
     case "KeymapPanel":
@@ -545,6 +570,10 @@ function applyToPressedKey(index: number) {
 }
 
 function applyToReleasedKey(index: number) {
+  if (isExtensionPage.value) {
+    pageHooks.value?.onKeyRelease?.(currentKeyEvent(index));
+    return;
+  }
   let id = index;
   switch (tabSelection.value) {
     case "DebugPanel":
@@ -625,28 +654,135 @@ const advanced_options = computed(() => [
 ]);
 const language_options = computed(() => [{ label: 'English', value: 'en' }, { label: '简体中文', value: 'zh' }]);
 
-const menuOptions = computed(() => {
-  const opts: MenuOption[] = [];
+/**
+ * 内置面板的排序权重：控制器扩展项缺省 1000，正好排在内置设备面板之后、
+ * Console/Settings/About 这些通用面板之前。
+ */
+const BUILTIN_ORDER: Record<string, number> = {
+  PerformancePanel: 100,
+  KeymapPanel: 200,
+  RGBPanel: 300,
+  DynamicKeyPanel: 400,
+  MacroPanel: 500,
+  ScriptPanel: 600,
+  DebugPanel: 700,
+  OscilloscopePanel: 800,
+  StatisticsPanel: 900,
+  ConsolePanel: 2000,
+  SettingsPanel: 2100,
+  FirmwarePanel: 2200,
+  AboutPanel: 2300,
+};
+
+/** 控制器只能读这份快照：菜单是 computed，只有快照变化才会重算。 */
+const menuContext = computed<ekc.ControllerMenuContext>(() => ({
+  connected: isConnected.value,
+  configLoaded: configLoaded.value,
+  ready: isReady.value,
+  feature: firmwareFeature.value || new ekc.Feature(),
+  firmwareVersion: firmwareVersion.value,
+  locale: lang.value,
+}));
+
+const builtinMenuEntries = computed<MenuEntry[]>(() => {
+  const entries: MenuEntry[] = [];
+  const push = (key: string, label: string) => {
+    entries.push({ key, label, order: BUILTIN_ORDER[key] ?? 1000, kind: 'page' });
+  };
   const f = firmwareFeature.value || new ekc.Feature();
-  if (f.advanced_key_flag) opts.push({ label: t('main_tabs_performance'), key: 'PerformancePanel' });
-  opts.push({ label: t('main_tabs_keymap'), key: 'KeymapPanel' });
-  if ((rgbBaseConfig.value || rgbConfigs.value.length > 0)&&f.rgb_flag == true) opts.push({ label: t('main_tabs_rgb'), key: 'RGBPanel' });
-  if (dynamicKeys.value.length != 0) opts.push({ label: t('main_tabs_dynamic_key'), key: 'DynamicKeyPanel' });
-  if (macros.value.length != 0 && macros.value[0]?.length > 0) opts.push({ label: t('main_tabs_macro'), key: 'MacroPanel' });
-  if (f.script_level != ekc.ScriptLevel.Disable) opts.push({ label: t('main_tabs_script'), key: 'ScriptPanel' });
+  if (f.advanced_key_flag) push('PerformancePanel', t('main_tabs_performance'));
+  push('KeymapPanel', t('main_tabs_keymap'));
+  if ((rgbBaseConfig.value || rgbConfigs.value.length > 0) && f.rgb_flag == true) push('RGBPanel', t('main_tabs_rgb'));
+  if (dynamicKeys.value.length != 0) push('DynamicKeyPanel', t('main_tabs_dynamic_key'));
+  if (macros.value.length != 0 && macros.value[0]?.length > 0) push('MacroPanel', t('main_tabs_macro'));
+  if (f.script_level != ekc.ScriptLevel.Disable) push('ScriptPanel', t('main_tabs_script'));
   if (f.advanced_key_flag) {
-    opts.push({ label: t('main_tabs_debug'), key: 'DebugPanel' });
-    opts.push({ label: t('main_tabs_oscilloscope'), key: 'OscilloscopePanel' });
+    push('DebugPanel', t('main_tabs_debug'));
+    push('OscilloscopePanel', t('main_tabs_oscilloscope'));
   }
-  if (f.statistics_flag) opts.push({ label: t('main_tabs_statistics'), key: 'StatisticsPanel' });
-  opts.push({ label: t('main_tabs_console'), key: 'ConsolePanel' });
-  opts.push({ label: t('main_tabs_settings'), key: 'SettingsPanel' });
-  if (f.bootloader.enable) {
-    opts.push({ label: t('main_firmware'), key: 'FirmwarePanel' });
-  }
-  opts.push({ label: t('main_tabs_about'), key: 'AboutPanel' });
-  return opts;
+  if (f.statistics_flag) push('StatisticsPanel', t('main_tabs_statistics'));
+  push('ConsolePanel', t('main_tabs_console'));
+  push('SettingsPanel', t('main_tabs_settings'));
+  if (f.bootloader.enable) push('FirmwarePanel', t('main_firmware'));
+  push('AboutPanel', t('main_tabs_about'));
+  return entries;
 });
+
+/**
+ * 控制器为此型号声明的扩展页面/动作（同步纯数据）。
+ * 对旧产物做特性探测，避免 dist 未重建时整个工作区崩掉。
+ */
+const controllerMenuItems = computed<readonly ekc.ControllerMenuItem[]>(() => {
+  const get = controller.value?.get_menu_items;
+  return typeof get === 'function' ? controller.value!.get_menu_items() : [];
+});
+
+const menuEntries = computed(() => mergeMenuEntries(
+  builtinMenuEntries.value,
+  buildControllerEntries({
+    items: controllerMenuItems.value,
+    context: menuContext.value,
+    hasPage: hasDevicePage,
+    translate: key => t(key),
+  }),
+));
+
+const menuOptions = computed<MenuOption[]>(() => menuEntries.value
+  .filter(entry => entry.kind === 'page')
+  .map(entry => ({ label: entry.label, key: entry.key, icon: resolveMenuIcon(entry.icon) })));
+
+/**
+ * 当前宿主只渲染 `kind: 'page'`：动作项（`kind: 'action'`）还没有合适的落点
+ * （header 下拉尚未接线）。这里对每个动作只告警一次，避免控制器"声明了却没反应"。
+ */
+const warnedActions = new Set<string>();
+watch(menuEntries, entries => {
+  for (const entry of entries) {
+    if (entry.kind !== 'action' || warnedActions.has(entry.key)) continue;
+    warnedActions.add(entry.key);
+    console.warn(`[controller-menu] 当前配置器版本还不支持控制器动作项，已忽略: ${entry.key}`);
+  }
+});
+
+// ---- 控制器扩展页的宿主能力 ----
+
+/** 当前扩展页注册的键盘交互钩子（页面切换时由宿主清理）。 */
+const pageHooks = shallowRef<ekc.DevicePageHooks | undefined>();
+
+/**
+ * 传给扩展页的全部宿主能力。
+ * 组件按值传入：页面是预编译产物，只有拿到宿主同一份实例才能保证 naive-ui 主题、
+ * Vue 单实例与 provide/inject 正常。
+ */
+const pageContext = computed<ekc.DevicePageContext>(() => ({
+  locale: lang,
+  state: {
+    keymap, advancedKeys, keys, dynamicKeys, rgbConfigs,
+    currentLayerIndex, selectedKeys, isConnected, isReady,
+  },
+  ui: { KeyboardRender, KeySelector, KeyBadge },
+  utils: {
+    keyCodeToString,
+    dynamicKeyTypeToKeyName: type => DynamicKeyToKeyName[type as ekc.DynamicKeyType] ?? '',
+    rgbToHex,
+  },
+  t: (key, params) => (params ? t(key, params) : t(key)),
+  message: {
+    info: text => message.info(text),
+    success: text => message.success(text),
+    warning: text => message.warning(text),
+    error: text => message.error(text),
+  },
+  setHooks: hooks => { pageHooks.value = hooks ? markRaw(hooks) : undefined; },
+}));
+
+/** 扩展页只接收 DevicePageProps：内置面板那包 v-model 不能落到第三方页面根元素上。 */
+const extensionPageProps = computed(() => ({
+  controller: controller.value!,
+  deviceName: props.deviceName,
+  isDemo: props.isDemo,
+  ctx: pageContext.value,
+}));
 
 watch(menuOptions, (newOpts) => {
   const currentTabExists = newOpts.some(opt => opt.key === tabSelection.value);
@@ -670,24 +806,39 @@ const layers = computed(() => {
   if (keymap.value != undefined) return keymap.value.map((item, index) => ({ value: index, label: 'layer ' + index.toString() }));
 });
 
+/**
+ * 内置面板注册表。键与菜单项的值一致；控制器扩展页不在这里，
+ * 由 @/devices/devicePages 的白名单注册表解析（未注册即视为不存在）。
+ */
+const BUILTIN_PANELS: Record<string, Component> = {
+  PerformancePanel,
+  KeymapPanel,
+  RGBPanel,
+  DynamicKeyPanel,
+  DebugPanel,
+  SettingsPanel,
+  OscilloscopePanel,
+  StatisticsPanel,
+  ConsolePanel,
+  MacroPanel,
+  ScriptPanel,
+  FirmwarePanel,
+  AboutPanel,
+};
+
 const currentPanel = computed(() => {
-  switch (tabSelection.value) {
-    case 'PerformancePanel': return PerformancePanel;
-    case 'KeymapPanel': return KeymapPanel;
-    case 'RGBPanel': return RGBPanel;
-    case 'DynamicKeyPanel': return DynamicKeyPanel;
-    case 'DebugPanel': return DebugPanel;
-    case 'SettingsPanel': return SettingsPanel;
-    case 'OscilloscopePanel': return OscilloscopePanel;
-    case 'StatisticsPanel': return StatisticsPanel;
-    case 'ConsolePanel': return ConsolePanel;
-    case 'MacroPanel': return MacroPanel;
-    case 'ScriptPanel': return ScriptPanel;
-    case 'FirmwarePanel': return FirmwarePanel;
-    case 'AboutPanel': return AboutPanel;
-    default: return null;
-  }
+  const key = tabSelection.value;
+  if (!key) return null;
+  return BUILTIN_PANELS[key] ?? resolveDevicePage(key) ?? null;
 });
+
+/** 当前显示的是控制器扩展页（内置面板继续用原来那一整包 v-model props）。 */
+const isExtensionPage = computed(() => !!tabSelection.value
+  && !(tabSelection.value in BUILTIN_PANELS)
+  && currentPanel.value !== null);
+
+// 离开扩展页时清理它注册的键盘钩子；扩展页之间切换时由新页面的 setHooks 覆盖。
+watch(isExtensionPage, extension => { if (!extension) pageHooks.value = undefined; });
 
 function handleThemeUpdate() { themeName.value = themeName.value === 'dark' ? 'light' : 'dark'; }
 
@@ -714,7 +865,19 @@ const totalLayers = computed(() => {
   return keymap.value ? keymap.value.length : 1;
 });
 
+function handleLayerWheel(event: WheelEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      totalLayers.value < 2 || event.deltaY === 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  displayLayerPage.value = Math.max(1, Math.min(totalLayers.value,
+    displayLayerPage.value + Math.sign(event.deltaY)));
+}
+
 const selectionMode = computed(() => {
+  // 扩展页自己声明选择模式（'multiple' 时显示框选工具条）。
+  if (isExtensionPage.value) return pageHooks.value?.selectionMode ?? 'none';
   switch (tabSelection.value) {
     case "PerformancePanel":
       return 'multiple';
@@ -837,8 +1000,9 @@ const selectionMode = computed(() => {
           </n-grid>
         </div>
 
-        <n-scrollbar style="flex: 1; min-height: 0; margin-top: -6px;" content-style="padding-bottom: 12px">
+        <n-scrollbar style="flex: 1; min-height: 0;" content-style="padding-bottom: 12px">
           <n-menu 
+            class="device-navigation"
             :options="menuOptions" 
             v-model:value="tabSelection" 
           />
@@ -915,7 +1079,8 @@ const selectionMode = computed(() => {
                     <!-- <n-radio-group v-if="layers && layers.length > 0" :key="(props.deviceName) + '-' + layers.length" v-model:value="currentLayerIndex" size="small">
                       <n-radio-button v-for="item in layers" :key="item.value" :value="item.value" :label="item.label" />
                     </n-radio-group> -->
-                    <n-pagination  v-model:page="displayLayerPage" :page-count="totalLayers" 
+                    <n-pagination  v-model:page="displayLayerPage" :page-count="totalLayers"
+                      @wheel="handleLayerWheel"
                       size="large"></n-pagination>
                   </div>
                   <div v-else key="handle-bar" style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;">
@@ -964,7 +1129,8 @@ const selectionMode = computed(() => {
           <template #2>
             <div style="height: 100%; overflow-y: auto; display: flex; flex-direction: column;">
               <Transition name="fade" mode="out-in">
-                <component :is="currentPanel" 
+                <!-- 内置面板：沿用原来那一整包 v-model 契约 -->
+                <component v-if="!isExtensionPage" :is="currentPanel" 
                 v-model:selectedKeys="selectedKeys"
                 v-model:rgbBaseConfig="rgbBaseConfig"
                 v-model:dynamicKey="dynamicKey"
@@ -981,6 +1147,11 @@ const selectionMode = computed(() => {
                 :controller="controller"
                 :readme-markdown="readmeMarkdown"
                 :polling-rate="firmwareFeature.polling_rate"/>
+                <!--
+                  控制器扩展页：只接收 DevicePageProps（controller / deviceName / isDemo / ctx），
+                  避免上面那包 v-model 作为 fallthrough attrs 落到页面根元素上。
+                -->
+                <component v-else :is="currentPanel" v-bind="extensionPageProps" />
               </Transition>
             </div>
           </template>
@@ -1041,6 +1212,15 @@ const selectionMode = computed(() => {
   -webkit-user-select: none;
   -moz-user-select: none;
   -ms-user-select: none;
+}
+/* Keep the visual spacing inside each clickable row instead of between rows. */
+.device-navigation :deep(.n-menu-item) {
+  margin-top: 0;
+  height: calc(var(--n-item-height) + 6px);
+}
+.device-navigation :deep(.n-menu-item-content::before) {
+  top: 3px;
+  bottom: 3px;
 }
 /* 键盘渲染区：键盘始终居中，普通按键卡片贴在键盘左侧、不参与居中计算。 */
 .keyboard-content {

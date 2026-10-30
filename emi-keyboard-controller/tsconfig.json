@@ -30,7 +30,9 @@
     "moduleResolution": "node10",                     /* Specify how TypeScript looks up a file from a given module specifier. */
     "baseUrl": "./",                                  /* Specify the base directory to resolve non-relative module names. */
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      /* 扩展页面按包名引用库自身（打包时被标记 external），编译期映射回源码。 */
+      "emi-keyboard-controller": ["./src/index.ts"]
     },                                      /* Specify a set of entries that re-map imports to additional lookup locations. */
     // "rootDirs": [],                                   /* Allow multiple folders to be treated as one when resolving modules. */
     // "typeRoots": [],                                  /* Specify multiple folders that act like './node_modules/@types'. */
@@ -113,5 +115,17 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.d.ts",
+  ],
+  /*
+   * 扩展页面（.vue）只由 vite.pages.config.mts 编译：tsc 既编译不了 SFC，
+   * 也会生成指向不存在 .vue 的 JS。因此排除两处：
+   *   - src/pages/                 聚合入口 + 跨型号共享页面
+   *   - src/controllers/(型号)/pages/   各型号自己的页面与 loader 表
+   * 各型号的 menuManifest.ts 必须留在 pages/ 之外：控制器要 import 它，
+   * 它必须是 tsc 能编译到的普通 .ts文件。
+   */
+  "exclude": [
+    "src/pages",
+    "src/controllers/*/pages"
   ]
 }

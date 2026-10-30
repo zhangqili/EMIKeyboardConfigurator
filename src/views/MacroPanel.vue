@@ -565,8 +565,9 @@ onBeforeUnmount(() => {
 
           <n-card
             class="macro-add-card"
+            size="small"
             :bordered="true"
-            content-style="flex: 1; min-height: 0; padding: 16px; display: flex; flex-direction: column; overflow: hidden;"
+            content-style="flex: 1; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden;"
             role="region"
             :aria-label="t('macro_panel_add_action')"
           >
@@ -586,67 +587,105 @@ onBeforeUnmount(() => {
               </n-button>
             </template>
 
-            <div class="macro-add-form">
-              <div class="add-action-fields">
-                <div class="add-action-field delay-field">
-                  <span class="add-action-label">{{ t('macro_panel_delay_anchor') }}</span>
-                  <div class="delay-controls">
+            <n-scrollbar class="macro-add-scrollbar" content-style="padding: 10px 14px; min-height: 100%; display: flex; flex-direction: column;">
+              <div class="macro-add-form">
+                <!-- 按键配置区块 -->
+                <div class="form-section">
+                  <div class="field-label-row">
+                    <span class="field-label">{{ t('macro_panel_binding') }}</span>
+                    <span v-if="addActionKeycode === 0" class="hint-text">
+                      {{ t('macro_panel_binding_required') }}
+                    </span>
+                  </div>
+                  <div class="key-config-content">
+                    <div class="keycap-container">
+                      <KeyEditCell v-model:value="addActionKeycode" :x="0" />
+                    </div>
+                    <div class="key-options">
+                      <n-checkbox v-model:checked="addActionIsVirtual" size="small">
+                        {{ t('macro_panel_is_virtual') }}
+                      </n-checkbox>
+                      <div class="key-id-row">
+                        <span class="sub-label">{{ t('macro_panel_key_id') }}</span>
+                        <n-input-number
+                          v-model:value="addActionKeyId"
+                          :min="0"
+                          :disabled="addActionIsVirtual"
+                          :aria-label="t('macro_panel_key_id')"
+                          size="small"
+                          class="key-id-input"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="section-divider"></div>
+
+                <!-- 延时配置区块 -->
+                <div class="form-section">
+                  <div class="form-field full-width">
+                    <div class="field-label-row">
+                      <span class="field-label">{{ t('macro_panel_delay_anchor') }}</span>
+                    </div>
                     <n-select
                       v-model:value="addActionDelayAnchor"
                       :options="delayAnchorOptions"
                       :aria-label="t('macro_panel_delay_anchor')"
                       size="small"
                     />
-                    <n-input-number
-                      v-model:value="addActionDelay"
-                      :min="0"
-                      :step="50"
-                      :aria-label="t('macro_panel_delay')"
-                      size="small"
-                    />
+                  </div>
+
+                  <div class="timing-inputs-grid">
+                    <div class="form-field">
+                      <div class="field-label-row">
+                        <span class="field-label">{{ t('macro_panel_delay') }}</span>
+                        <span class="unit-text">ms</span>
+                      </div>
+                      <n-input-number
+                        v-model:value="addActionDelay"
+                        :min="0"
+                        :step="50"
+                        :aria-label="t('macro_panel_delay')"
+                        size="small"
+                      />
+                    </div>
+
+                    <div class="form-field">
+                      <div class="field-label-row">
+                        <span class="field-label">{{ t('macro_panel_duration') }}</span>
+                        <span class="unit-text">ms</span>
+                      </div>
+                      <n-input-number
+                        v-model:value="addActionDuration"
+                        :min="0"
+                        :step="50"
+                        :aria-label="t('macro_panel_duration')"
+                        size="small"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div class="add-action-field">
-                  <span class="add-action-label">{{ t('macro_panel_duration') }}</span>
-                  <n-input-number
-                    v-model:value="addActionDuration"
-                    :min="0"
-                    :step="50"
-                    :aria-label="t('macro_panel_duration')"
-                    size="small"
-                  />
-                </div>
-
-                <div class="add-action-field">
-                  <span class="add-action-label">{{ t('macro_panel_is_virtual') }}</span>
-                  <n-checkbox v-model:checked="addActionIsVirtual" :aria-label="t('macro_panel_is_virtual')" />
-                </div>
-
-                <div class="add-action-field">
-                  <span class="add-action-label">{{ t('macro_panel_key_id') }}</span>
-                  <n-input-number
-                    v-model:value="addActionKeyId"
-                    :min="0"
-                    :disabled="addActionIsVirtual"
-                    :aria-label="t('macro_panel_key_id')"
-                    size="small"
-                  />
-                </div>
-
-                <div class="add-action-field binding-field">
-                  <span class="add-action-label">{{ t('macro_panel_binding') }}</span>
-                  <div class="add-action-binding">
-                    <KeyEditCell v-model:value="addActionKeycode" :x="0" />
-                  </div>
+                <!-- 紧凑时序预览条 -->
+                <div class="timing-summary-badge">
+                  <span class="badge-item press-badge">
+                    <span class="badge-dot"></span>
+                    <span>{{ t('key_press') }} {{ addActionPressDelay }}ms</span>
+                  </span>
+                  <span class="badge-arrow">→</span>
+                  <span class="badge-item release-badge">
+                    <span class="badge-dot"></span>
+                    <span>{{ t('key_release') }} {{ addActionReleaseDelay }}ms</span>
+                  </span>
                 </div>
               </div>
-            </div>
+            </n-scrollbar>
           </n-card>
 
           <section class="macro-editor" :style="gridStyle">
             <div class="list-container">
-              <n-scrollbar>
+              <n-scrollbar x-scrollable>
                 <n-list hoverable clickable bordered class="custom-list">
                   <template #header>
                     <div class="grid-row header-text">
@@ -745,13 +784,13 @@ onBeforeUnmount(() => {
 .macro-workspace { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 0px 16px 16px; overflow: hidden; }
 .macro-recorder {
   box-sizing: border-box;
-  width: clamp(210px, 23vw, 280px);
-  min-width: 210px;
+  width: clamp(190px, 19vw, 240px);
+  min-width: 190px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px;
+  padding: 16px;
   border: 1px dashed var(--n-border-color);
   border-radius: var(--n-border-radius);
   background: color-mix(in srgb, var(--n-color) 88%, var(--n-primary-color));
@@ -761,10 +800,10 @@ onBeforeUnmount(() => {
 }
 .macro-add-card {
   box-sizing: border-box;
-  width: clamp(280px, 26vw, 360px);
-  min-width: 280px;
+  width: clamp(260px, 24vw, 320px);
+  min-width: 260px;
   height: 100%;
-  flex: 0 0 clamp(280px, 26vw, 360px);
+  flex: 0 0 clamp(260px, 24vw, 320px);
 }
 .macro-recorder:hover, .macro-recorder.is-recording { border-color: var(--n-primary-color); }
 .macro-recorder.is-recording { background: color-mix(in srgb, var(--n-primary-color) 14%, var(--n-color)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--n-primary-color) 13%, transparent); }
@@ -777,21 +816,152 @@ onBeforeUnmount(() => {
 .recorder-copy p { margin: 0; color: var(--n-text-color-3); font-size: 13px; line-height: 1.6; }
 .recorder-count { display: flex; align-items: baseline; gap: 4px; color: var(--n-text-color-3); font-size: 12px; }
 .recorder-count span { color: var(--n-primary-color); font-size: 28px; font-variant-numeric: tabular-nums; }
-.add-card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.macro-add-form { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
-.add-action-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; row-gap: 12px; }
-.add-action-field { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
-.add-action-label { color: var(--n-text-color); white-space: nowrap; }
-.add-action-field :deep(.n-input-number), .add-action-field :deep(.n-select) { width: 100%; min-width: 0; }
-.delay-field { grid-column: 1 / -1; }
-.delay-controls { display: flex; min-width: 0; }
-.delay-controls :deep(.n-select) { flex: 1 1 auto; min-width: 0; width: auto; }
-.delay-controls :deep(.n-input-number) { flex: 0 0 92px; width: 92px; }
-.add-action-binding { width: 54px; height: 54px; display: flex; align-items: center; position: relative; }
-.add-action-binding :deep(.key) { width: 54px; height: 54px; }
+.add-card-header { display: flex; align-items: center; gap: 8px; }
+.macro-add-scrollbar {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.macro-add-form {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.section-divider {
+  height: 1px;
+  background-color: var(--n-border-color);
+  opacity: 0.5;
+  margin: 1px 0;
+}
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  line-height: 1.2;
+}
+.field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--n-text-color-2);
+  white-space: nowrap;
+}
+.unit-text {
+  font-size: 11px;
+  color: var(--n-text-color-3);
+}
+.hint-text {
+  font-size: 11px;
+  color: var(--n-warning-color);
+}
+.key-config-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.keycap-container {
+  width: 54px;
+  height: 54px;
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.keycap-container :deep(.key) {
+  width: 54px;
+  height: 54px;
+}
+.key-options {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.key-id-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sub-label {
+  font-size: 12px;
+  color: var(--n-text-color-2);
+  white-space: nowrap;
+}
+.key-id-input {
+  flex: 1;
+  min-width: 0;
+}
+.full-width {
+  width: 100%;
+}
+.timing-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.form-field :deep(.n-input-number),
+.form-field :deep(.n-select) {
+  width: 100%;
+  min-width: 0;
+}
+.timing-summary-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background-color: var(--n-action-color);
+  border-radius: var(--n-border-radius);
+  border: 1px solid var(--n-border-color);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.badge-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.badge-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.press-badge {
+  color: var(--n-primary-color);
+}
+.press-badge .badge-dot {
+  background-color: var(--n-primary-color);
+}
+.release-badge {
+  color: var(--n-warning-color);
+}
+.release-badge .badge-dot {
+  background-color: var(--n-warning-color);
+}
+.badge-arrow {
+  color: var(--n-text-color-3);
+  font-size: 11px;
+  padding: 0 2px;
+}
 .macro-editor { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; border: 1px solid var(--n-border-color); border-radius: var(--n-border-radius); }
 .list-container { flex: 1; min-width: 0; overflow: hidden; padding: 0; }
-.custom-list { background: transparent; }
+.custom-list { background: transparent; min-width: 440px; }
 :deep(.custom-list .n-list__header) {
   position: sticky;
   top: 0;
@@ -816,16 +986,18 @@ onBeforeUnmount(() => {
 
 @keyframes recording-pulse { 50% { opacity: 0.35; transform: scale(0.75); } }
 
-@media (max-width: 900px) {
-  .macro-workspace { flex-direction: column; }
+@media (max-width: 960px) {
+  .macro-workspace { flex-direction: column; overflow-y: auto; }
   .macro-recorder { width: 100%; min-width: 0; min-height: 126px; }
   .macro-add-card { width: 100%; min-width: 0; height: auto; flex: 0 0 auto; }
   .macro-add-form { overflow: visible; }
+  .macro-editor { min-height: 350px; }
 }
 
 @media (max-width: 560px) {
   .macro-workspace { padding: 12px; gap: 12px; }
   .macro-toolbar { align-items: flex-start; flex-direction: column; }
   .toolbar-actions { width: 100%; justify-content: flex-end; }
+  .timing-inputs-grid { grid-template-columns: 1fr; }
 }
 </style>

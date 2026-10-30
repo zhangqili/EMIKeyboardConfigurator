@@ -72,7 +72,10 @@ export default defineConfig(async () => ({
         replacement: resolve("src"),
       },
     ],
-    dedupe: ["vue"],
+    // 扩展页面来自 link: 的 emi-keyboard-controller，它自己也装了 vue/naive-ui；
+    // 强制这些单例依赖一律解析到本项目的副本，否则会出现第二份 Vue/naive-ui，
+    // 表现为主题失效、provide/inject 拿不到、组件实例比较失败。
+    dedupe: ["vue", "naive-ui", "vue-i18n"],
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

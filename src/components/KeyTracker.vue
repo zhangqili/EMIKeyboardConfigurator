@@ -1,84 +1,147 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount } from 'vue';
-import { keyboardEventToHidCodeMap, keyCodeToKeyName } from "@/apis/utils"
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import { keyboardEventToHidCodeMap, keyCodeToKeyName, keyCodeToString } from '@/apis/utils';
+import { Keycode } from 'emi-keyboard-controller';
+import { NFlex, NButton, NDivider, NTag } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
-import KeyBadgeList, { type DisplayKey } from './KeyBadgeList.vue';
+import SelectorKey from './SelectorKey.vue';
+import KeyBindingDisplay from './KeyBindingDisplay.vue';
+import { getKeyBindingDisplay } from './keyBindingDisplay';
 
 const { t } = useI18n();
 
-const modifierKeys = ref<string[]>([]);
-const regularKey = ref<string>('NoEvent');
-const modifierKeysList = ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'];
+const binding = defineModel<number>("binding", { default: 0 });
 
-const mouseButtonMap: Record<number, number> = {
-  0: 0, 1: 2, 2: 1, 3: 4, 4: 3, 
-};
-
-const props = defineProps<{ binding: number }>();
-const emit = defineEmits(['update:binding']);
-
-const isMouseAction = computed(() => regularKey.value?.startsWith('Mouse'));
-
-const formatKeyName = (code: string | undefined) => {
-  if (code?.startsWith('Mouse')) return code.replace(/([A-Z])/g, ' $1').trim(); 
-  
-  const modMap: Record<string, string> = {
-    ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl',
-    ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift',
-    AltLeft: 'L-Alt', AltRight: 'R-Alt',
-    MetaLeft: 'L-Win', MetaRight: 'R-Win',
-  };
-  if (code && modMap[code]) return modMap[code];
-
-  const hid = keyboardEventToHidCodeMap[code || ''];
-if (hid !== undefined && keyCodeToKeyName[hid as keyof typeof keyCodeToKeyName]) {
-    return keyCodeToKeyName[hid as keyof typeof keyCodeToKeyName];
-  }
-  return (code || '').replace('Key', '').replace('Digit', '');
-};
-
-// 核心组装：把零散的按键状态转换为公共组件能够接收的数据流格式
-const displayKeys = computed<DisplayKey[]>(() => {
-  const keys: DisplayKey[] = [];
-  
-  // 1. 压入修饰键（蓝色）
-  if (!isMouseAction.value) {
-    modifierKeys.value.forEach((mod, index) => {
-      keys.push({
-        uuid: `mod_${index}`,
-        label: formatKeyName(mod),
-        type: 'info'
-      });
-    });
-  }
-  
-  // 2. 压入主按键（根据状态动态变色）
-  keys.push({
-    uuid: 'main_reg',
-    label: formatKeyName(regularKey.value),
-    type: regularKey.value === 'NoEvent' ? 'default' : (isMouseAction.value ? 'primary' : 'success')
-  });
-  
-  return keys;
+const hexBinding = computed(() => {
+  return "0x" + ((binding.value ?? 0) & 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
 });
 
-const updateKeyBinding = () => {
-  let binding = 0;
-  modifierKeys.value.forEach((item) => {
-    binding |= ((1 << (keyboardEventToHidCodeMap[item] & 0xF)) << 8)
-  });
-  
-  const hidCode = keyboardEventToHidCodeMap[regularKey.value] || 0;
-  emit('update:binding', binding | hidCode);
+const modifierKeys = ref<string[]>([]);
+const regularKey = ref<string>('NoEvent');
+const specialKeyInfo = ref<string | null>(null);
+
+let isInternalUpdate = false;
+
+const modifierKeysList = [
+  'ShiftLeft', 'ShiftRight', 
+  'ControlLeft', 'ControlRight', 
+  'AltLeft', 'AltRight', 
+  'MetaLeft', 'MetaRight'
+];
+
+const mouseButtonMap: Record<number, number> = {
+  0: 0, // Left
+  1: 2, // Middle
+  2: 1, // Right
+  3: 4, // Backward
+  4: 3, // Forward
 };
 
-const MOUSE_COLLECTION = 0xA5;
+const mouseDisplayNames: Record<number, string> = {
+  0: 'MouseLeft',
+  1: 'MouseRight',
+  2: 'MouseMiddle',
+  3: 'MouseForward',
+  4: 'MouseBackward',
+  5: 'MouseWheelUp',
+  6: 'MouseWheelDown',
+  7: 'MouseWheelLeft',
+  8: 'MouseWheelRight',
+};
+
+const isMouseAction = computed(() => {
+  const code = (binding.value ?? 0) & 0xFF;
+  return code === Keycode.MouseCollection || regularKey.value?.startsWith('Mouse');
+});
+
+const displayKeyItem = computed(() => getKeyBindingDisplay(binding.value ?? 0, t));
+
+function syncFromBinding(val: number) {
+  if (!val) {
+    modifierKeys.value = [];
+    regularKey.value = 'NoEvent';
+    specialKeyInfo.value = null;
+    return;
+  }
+
+  const code = val & 0xFF;
+  const modifier = (val >> 8) & 0xFF;
+
+  if (code === Keycode.MouseCollection) {
+    modifierKeys.value = [];
+    regularKey.value = mouseDisplayNames[modifier] || `Mouse${modifier}`;
+    specialKeyInfo.value = null;
+  } else if (code <= Keycode.ExSel) {
+    const newMods: string[] = [];
+    const modMap: [number, string][] = [
+      [1 << 0, 'ControlLeft'],
+      [1 << 1, 'ShiftLeft'],
+      [1 << 2, 'AltLeft'],
+      [1 << 3, 'MetaLeft'],
+      [1 << 4, 'ControlRight'],
+      [1 << 5, 'ShiftRight'],
+      [1 << 6, 'AltRight'],
+      [1 << 7, 'MetaRight'],
+    ];
+
+    for (const [mask, name] of modMap) {
+      if ((modifier & mask) !== 0) {
+        newMods.push(name);
+      }
+    }
+    modifierKeys.value = newMods;
+
+    if (code === Keycode.NoEvent) {
+      regularKey.value = 'NoEvent';
+    } else {
+      const name = keyCodeToKeyName[code as Keycode];
+      regularKey.value = name || 'NoEvent';
+    }
+    specialKeyInfo.value = null;
+  } else {
+    modifierKeys.value = [];
+    regularKey.value = 'NoEvent';
+    const parsed = keyCodeToString(val);
+    const label = parsed.subString 
+      ? (parsed.mainString ? `${parsed.subString}: ${parsed.mainString}` : parsed.subString)
+      : (parsed.mainString || 'Special');
+    specialKeyInfo.value = label;
+  }
+}
+
+watch(binding, (val) => {
+  if (isInternalUpdate) {
+    isInternalUpdate = false;
+    return;
+  }
+  syncFromBinding(val);
+}, { immediate: true });
+
+const updateKeyBinding = () => {
+  let newBinding = 0;
+  modifierKeys.value.forEach((item) => {
+    const hid = keyboardEventToHidCodeMap[item];
+    if (hid !== undefined) {
+      newBinding |= ((1 << (hid & 0xF)) << 8);
+    }
+  });
+
+  const hidCode = keyboardEventToHidCodeMap[regularKey.value] || 0;
+  newBinding |= hidCode;
+  
+  isInternalUpdate = true;
+  specialKeyInfo.value = null;
+  binding.value = newBinding;
+};
 
 const updateMouseBinding = (mouseKeycode: number, displayName: string) => {
-  modifierKeys.value = []; 
+  modifierKeys.value = [];
   regularKey.value = displayName;
-  const binding = (mouseKeycode << 8) | MOUSE_COLLECTION;
-  emit('update:binding', binding);
+  specialKeyInfo.value = null;
+  const newBinding = (mouseKeycode << 8) | Keycode.MouseCollection;
+
+  isInternalUpdate = true;
+  binding.value = newBinding;
 };
 
 // --- 原有的事件处理逻辑保持完全不变 ---
@@ -88,14 +151,16 @@ const handleKeyDown = (event: KeyboardEvent) => {
   if (isMouseAction.value) regularKey.value = 'NoEvent';
 
   if (modifierKeysList.includes(code)) {
-    if (!modifierKeys.value.includes(code)) modifierKeys.value.push(code);
+    if (!modifierKeys.value.includes(code)) {
+      modifierKeys.value.push(code);
+    }
   } else {
     regularKey.value = code;
   }
   updateKeyBinding();
 };
 
-const handleKeyUp = (event: KeyboardEvent) => {};
+const handleKeyUp = (_event: KeyboardEvent) => {};
 
 /**
  * 鼠标侧键：3 = 后退、4 = 前进。浏览器会把它们当成"网页前进/后退"的默认动作，
@@ -109,26 +174,28 @@ const handleMouseDown = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
   } else {
-    if ((event.target as HTMLElement).closest('.clear-button')) return;
+    if ((event.target as HTMLElement).closest('.clear-button') || (event.target as HTMLElement).closest('.key-tracker-display')) return;
     event.preventDefault();
   }
+
   const code = mouseButtonMap[event.button];
   if (code !== undefined) {
-    const displayNames: Record<number, string> = { 0: 'MouseLeft', 1: 'MouseRight', 2: 'MouseMiddle', 3: 'MouseForward', 4: 'MouseBackward' };
-    updateMouseBinding(code, displayNames[code]);
+    updateMouseBinding(code, mouseDisplayNames[code] || `Mouse${code}`);
   }
 };
 
 const handleWheel = (event: WheelEvent) => {
-  event.preventDefault(); 
+  event.preventDefault();
   let mouseCode = -1;
   let name = '';
-  if (event.deltaY < 0) { mouseCode = 5; name = 'MouseWheelUp'; } 
-  else if (event.deltaY > 0) { mouseCode = 6; name = 'MouseWheelDown'; } 
-  else if (event.deltaX < 0) { mouseCode = 7; name = 'MouseWheelLeft'; } 
+  if (event.deltaY < 0) { mouseCode = 5; name = 'MouseWheelUp'; }
+  else if (event.deltaY > 0) { mouseCode = 6; name = 'MouseWheelDown'; }
+  else if (event.deltaX < 0) { mouseCode = 7; name = 'MouseWheelLeft'; }
   else if (event.deltaX > 0) { mouseCode = 8; name = 'MouseWheelRight'; }
 
-  if (mouseCode !== -1) updateMouseBinding(mouseCode, name);
+  if (mouseCode !== -1) {
+    updateMouseBinding(mouseCode, name);
+  }
 };
 
 const handleMouseUp = (event: MouseEvent) => {
@@ -137,7 +204,7 @@ const handleMouseUp = (event: MouseEvent) => {
     event.stopPropagation();
     return;
   }
-  if ((event.target as HTMLElement).closest('button')) return;
+  if ((event.target as HTMLElement).closest('button') || (event.target as HTMLElement).closest('.key-tracker-display')) return;
   event.preventDefault();
 };
 
@@ -148,12 +215,16 @@ const handleAuxClick = (event: MouseEvent) => {
   event.stopPropagation();
 };
 
-const handleContextMenu = (event: Event) => { event.preventDefault(); };
+const handleContextMenu = (event: Event) => {
+  event.preventDefault();
+};
 
 function clear() {
-  modifierKeys.value.length = 0;
-  regularKey.value = "NoEvent";
-  emit('update:binding', 0);
+  modifierKeys.value = [];
+  regularKey.value = 'NoEvent';
+  specialKeyInfo.value = null;
+  isInternalUpdate = true;
+  binding.value = 0;
 }
 
 function handleMouseEnter() {
@@ -175,29 +246,113 @@ function handleMouseLeave() {
   window.removeEventListener('contextmenu', handleContextMenu, true);
 }
 
-onBeforeUnmount(() => { handleMouseLeave(); });
+onBeforeUnmount(() => {
+  handleMouseLeave();
+});
 </script>
 
 <template>
-  <div @mouseenter="handleMouseEnter" @mouseleave="handleMouseLeave" @wheel="handleWheel" style="cursor: crosshair;">
+  <div 
+    @mouseenter="handleMouseEnter" 
+    @mouseleave="handleMouseLeave" 
+    @wheel="handleWheel" 
+    style="cursor: crosshair; width: 100%;"
+  >
     <n-flex vertical :size="12">
-        
-      <n-flex :size="8" align="center" style="min-height: 34px;">
-        <n-button class="clear-button" @click="clear" size="small" type="error" secondary>
-          {{ t("clear") }}
-        </n-button>
-        <n-divider vertical style="margin: 0 4px;" />
-        
-        <KeyBadgeList 
-          :pressed="displayKeys"
-          :released="[]"
-        />
+      <n-flex justify="space-between" align="center" style="min-height: 54px;">
+        <n-flex :size="8" align="center" style="flex: 1; min-width: 0;">
+          <n-button class="clear-button" @click="clear" size="small" type="error" secondary>
+            {{ t("clear") }}
+          </n-button>
+          <n-divider vertical style="margin: 0 4px; height: 32px;" />
+          
+          <div 
+            class="key-tracker-display"
+            :class="{ 'is-expandable': displayKeyItem.type === 'combined' && (displayKeyItem.modifiers?.length ?? 0) >= 2 }"
+          >
+            <SelectorKey
+              :selected="displayKeyItem.type !== 'option' || (displayKeyItem.selected ?? true)"
+              :modifier="displayKeyItem.type === 'option' && displayKeyItem.modifier"
+              :aria-label="displayKeyItem.type === 'configured'
+                ? `${displayKeyItem.label} · ${displayKeyItem.value}`
+                : (displayKeyItem.description ?? displayKeyItem.label)"
+            >
+              <KeyBindingDisplay :item="displayKeyItem" />
+              <template #popover>
+                <KeyBindingDisplay :item="displayKeyItem" tooltip />
+              </template>
+            </SelectorKey>
+          </div>
+        </n-flex>
+
+        <n-tag 
+          size="small" 
+          :bordered="false" 
+          round 
+          style="font-family: monospace; font-weight: 600; flex-shrink: 0;"
+        >
+          {{ hexBinding }}
+        </n-tag>
       </n-flex>
       
       <n-button tertiary :focusable="false" style="height: 80px; display: flex; align-items: center; justify-content: center;">
         <span style="font-size: 14px;">{{ t('key_tracker_desc') }}</span>
       </n-button>
-      
     </n-flex>
   </div>
 </template>
+
+<style scoped>
+.key-tracker-display {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 默认保持与 KeySelector 1u 一致的标准正方形（54px × 54px） */
+.key-tracker-display :deep(.selector-key) {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+  aspect-ratio: 1 / 1;
+}
+
+.key-tracker-display :deep(.selector-key .n-button) {
+  width: 54px;
+  height: 54px;
+  padding: 0;
+}
+
+.key-tracker-display :deep(.selector-key .selector-key-content) {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+
+/* 仅在修饰键较多（>= 2 个，如 Ctrl + Alt）时按内容适度横向伸展（类似键盘的 1.25u/1.5u 键帽），保持最小 54px */
+.key-tracker-display.is-expandable :deep(.selector-key) {
+  flex: 0 0 auto !important;
+  min-width: 54px !important;
+  width: auto !important;
+  max-width: 300px !important;
+  height: 54px !important;
+  aspect-ratio: auto !important;
+}
+
+.key-tracker-display.is-expandable :deep(.selector-key .n-button) {
+  min-width: 54px !important;
+  width: 100% !important;
+  height: 100% !important;
+  padding: 0 6px !important;
+}
+
+.key-tracker-display.is-expandable :deep(.selector-key .selector-key-content) {
+  min-width: 46px !important;
+  width: auto !important;
+  height: 100% !important;
+  padding: 0 !important;
+}
+
+.key-tracker-display.is-expandable :deep(.combined-modifiers-row) {
+  flex-wrap: nowrap;
+}
+</style>

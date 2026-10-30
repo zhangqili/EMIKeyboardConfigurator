@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, inject, type Ref, shallowRef, triggerRef, watch, h } from 'vue'
-import { NTag } from 'naive-ui'
+import { NAlert, NButton, NFlex, NRadioButton, NRadioGroup, NTag } from 'naive-ui'
 import { useI18n } from "vue-i18n";
 import type { DataTableColumns } from 'naive-ui'
 import * as ekc from 'emi-keyboard-controller';
 import KeyEditCell from '@/components/KeyEditCell.vue';
 import ActiveKeysMonitor from '@/components/ActiveKeysMonitor.vue';
 import OsKeyMonitor from '@/components/OsKeyMonitor.vue';
+import { createDebugRefresh } from './debug/refresh';
 
 const { t } = useI18n();
 
@@ -18,8 +19,13 @@ interface KeyboardContext {
 
 const { advancedKeys, keys } = inject<KeyboardContext>('keyboardContext')!;
 
-// 手动非响应式获取初始配置，避免 watch 开销
-const debugSwitch = ref(false);
+const refreshMode = ref<'manual' | 'realtime'>('manual');
+const loading = ref(false);
+const connected = ref(false);
+const pageVisible = ref(document.visibilityState !== 'hidden');
+const errorMessage = ref('');
+let panelMounted = false;
+let refreshVersion = 0;
 
 const debugEvent = defineModel<ekc.KeyboardKeyEvent>("debugEvent",{ 
   default: () => new ekc.KeyboardKeyEvent()
@@ -33,16 +39,40 @@ const props = defineProps<{
     controller: ekc.KeyboardController;
 }>();
 
-async function handleChange(value: boolean) {
-    if (value) {
-        // 新协议下 Debug 为订阅 + 异步推流，必须先让固件开启 debug 配置位；
-        // 全键位轮换由控制器内部背靠背循环驱动（request_debug 启动），不依赖 UI 循环。
-        await props.controller.start_debug();
-        await props.controller.request_debug();
-    } else {
-        await props.controller.stop_debug();
+async function applyRefreshMode(): Promise<void> {
+    const version = ++refreshVersion;
+    debugRefresh.stop();
+    loading.value = false;
+    if (!panelMounted || refreshMode.value !== 'realtime' || !connected.value || !pageVisible.value) return;
+    errorMessage.value = '';
+    loading.value = true;
+    try {
+        await debugRefresh.startRealtime();
+    } catch (error) {
+        if (version !== refreshVersion || !panelMounted) return;
+        errorMessage.value = error instanceof Error ? error.message : String(error);
+        refreshMode.value = 'manual';
+    } finally {
+        if (version === refreshVersion) loading.value = false;
     }
 }
+
+async function syncOnce(): Promise<void> {
+    if (loading.value || !connected.value || !panelMounted) return;
+    const version = ++refreshVersion;
+    loading.value = true;
+    errorMessage.value = '';
+    try {
+        await debugRefresh.syncOnce();
+    } catch (error) {
+        if (version !== refreshVersion || !panelMounted) return;
+        errorMessage.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        if (version === refreshVersion) loading.value = false;
+    }
+}
+
+watch([refreshMode, connected, pageVisible], () => { void applyRefreshMode(); });
 
 interface DebugRow {
     id: number;
@@ -149,9 +179,32 @@ const handleDebugDataUpdated = (event: Event) => {
     }
 };
 
-onMounted(() => {
+const debugRefresh = createDebugRefresh(props.controller, handleDebugDataUpdated);
+
+function handleDeviceDisconnected(): void {
+    connected.value = false;
+    refreshMode.value = 'manual';
+    debugRefresh.stop();
+}
+
+function handleUpdateData(): void {
+    connected.value = props.controller.get_connection_state();
     rebuildTableData();
-    props.controller.addEventListener('updateDebugData', handleDebugDataUpdated);
+    void applyRefreshMode();
+}
+
+function handleVisibilityChange(): void {
+    pageVisible.value = document.visibilityState !== 'hidden';
+    if (!pageVisible.value) debugRefresh.stop();
+}
+
+onMounted(() => {
+    panelMounted = true;
+    rebuildTableData();
+    connected.value = props.controller.get_connection_state();
+    props.controller.addEventListener('deviceDisconnected', handleDeviceDisconnected);
+    props.controller.addEventListener('updateData', handleUpdateData);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
 function rebuildTableData() {
@@ -162,13 +215,17 @@ function rebuildTableData() {
 watch(() => keys.value.length, rebuildTableData);
 
 onBeforeUnmount(() => {
-    props.controller.stop_debug();
+    panelMounted = false;
+    refreshVersion++;
+    debugRefresh.dispose();
     if (pendingFlushFrame !== null) {
         cancelAnimationFrame(pendingFlushFrame);
         pendingFlushFrame = null;
     }
     pendingUpdatedKeys.clear();
-    props.controller.removeEventListener('updateDebugData', handleDebugDataUpdated);
+    props.controller.removeEventListener('deviceDisconnected', handleDeviceDisconnected);
+    props.controller.removeEventListener('updateData', handleUpdateData);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
 
 function emitCustomEvent()
@@ -179,14 +236,34 @@ function emitCustomEvent()
 </script>
 <template>
     <n-card style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow: hidden;">
+        <n-flex align="center" :size="12" style="margin-bottom: 16px; flex: 0 0 auto;">
+            <n-radio-group v-model:value="refreshMode" size="small" :aria-label="t('debug_panel_refresh_mode')">
+                <n-radio-button value="manual">
+                    {{ t('debug_panel_manual_sync') }}
+                </n-radio-button>
+                <n-radio-button value="realtime">
+                    {{ t('debug_panel_realtime_refresh') }}
+                </n-radio-button>
+            </n-radio-group>
+            <n-button
+                v-if="refreshMode === 'manual'"
+                size="small"
+                type="primary"
+                :loading="loading"
+                :disabled="!connected"
+                @click="syncOnce"
+            >
+                {{ t('debug_panel_sync_now') }}
+            </n-button>
+        </n-flex>
+        <n-alert v-if="errorMessage" type="warning" style="margin-bottom: 12px; flex: 0 0 auto;">
+            {{ t('debug_panel_sync_failed') }}: {{ errorMessage }}
+        </n-alert>
         <n-split direction="horizontal" :default-size="0.3" style="flex: 1; min-height: 0;">
           
           <template #1>
             <n-scrollbar style="height: 100%; padding-right: 16px;">
               <n-form label-placement="left":label-width="80" require-mark-placement="right-hanging">
-                <n-form-item :label="t('debug_panel_enable_debug')">
-                  <n-switch v-model:value="debugSwitch" @update:value="handleChange"></n-switch>
-                </n-form-item>
                 <n-form-item :label="t('key_id')">
                   <n-flex :align="'center'">
                       <n-input-number v-model:value="debugEvent.key_id"></n-input-number>

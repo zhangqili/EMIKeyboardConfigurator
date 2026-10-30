@@ -1,23 +1,58 @@
 {
   "name": "emi-keyboard-controller",
   "version": "1.0.0",
+  "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./pages": {
+      "types": "./dist/pages/index.d.ts",
+      "import": "./dist/pages/index.js"
+    },
+    "./pages/style.css": "./dist/pages/style.css",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "test": "vitest run",
-    "build": "tsc && copyfiles -u 1 \"src/**/*.json\" dist/ && copyfiles -u 1 \"src/**/*.md\" dist/"
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && pnpm run build:lib && pnpm run build:pages && copyfiles -u 1 \"src/**/*.json\" dist/ && copyfiles -u 1 \"src/**/*.md\" dist/",
+    "build:lib": "tsc",
+    "build:pages": "vite build -c vite.pages.config.mts && vue-tsc -p tsconfig.pages.json",
+    "typecheck:pages": "vue-tsc -p tsconfig.pages.json --noEmit",
+    "watch": "concurrently -n lib,pages \"tsc --watch --preserveWatchOutput\" \"vite build -c vite.pages.config.mts --watch\""
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
+  "peerDependencies": {
+    "naive-ui": "^2.44.0",
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "naive-ui": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/semver": "^7.8.0",
     "@types/w3c-web-hid": "^1.0.7",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "@vue/test-utils": "^2.5.1",
+    "concurrently": "^9.0.0",
     "copyfiles": "^2.4.1",
+    "happy-dom": "^20.14.5",
+    "naive-ui": "^2.44.1",
     "ts-loader": "^9.6.2",
     "typescript": "^5.9.3",
-    "vitest": "2.1.9"
+    "vite": "^8.2.0",
+    "vitest": "2.1.9",
+    "vue": "^3.5.41",
+    "vue-tsc": "^3.3.9"
   },
   "dependencies": {
     "semver": "^7.8.5"

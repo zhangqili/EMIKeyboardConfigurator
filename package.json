@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "pnpm --dir emi-keyboard-controller run build && vite",
+    "dev:fast": "vite",
     "build": "cd emi-keyboard-controller && pnpm install && pnpm run build && cd .. && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run src"

@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, inject, type PropType, type Ref } from "vue";
+import { computed, inject, watch, type ComponentPublicInstance, type PropType, type Ref } from "vue";
 import { NCard } from "naive-ui";
 import { useI18n } from "vue-i18n";
 import * as ekc from "emi-keyboard-controller";
 import PlainKey from "./PlainKey.vue";
-import { DynamicKeyToKeyName, KeyConfig, keyCodeToString, oscilloscopeLineColors } from "@/apis/utils";
+import KeyBindingDisplay from "./KeyBindingDisplay.vue";
+import { getKeyBindingDisplay, type KeyBindingItem } from "./keyBindingDisplay";
+import { debugKeyColor } from "./debugKeyColor";
+import { DynamicKeyToKeyName, KeyConfig, oscilloscopeLineColors } from "@/apis/utils";
 import { formatCount, statisticsHeatColor } from "@/views/statistics/statistics";
 import { useMainStore } from "@/store/main";
 
@@ -14,7 +17,8 @@ interface KeyboardContext {
   dynamicKeys: Ref<ekc.IDynamicKey[]>;
   currentLayerIndex: Ref<number>;
   tabSelection: Ref<string | null>;
-  statistics: Ref<ekc.IStatistics>;
+  statisticsCountScope: Ref<'total' | 'boot'>;
+  statisticsCounts: Ref<number[]>;
   /** 按绝对 id 索引的整张键表：普通按键就是其中的数字键（固件里的 Key）。 */
   keys: Ref<ekc.IKey[]>;
 }
@@ -25,7 +29,8 @@ const {
   dynamicKeys,
   currentLayerIndex,
   tabSelection,
-  statistics,
+  statisticsCountScope,
+  statisticsCounts,
   // 本组件的 computed 里有个同名的局部数组 keys（键帽输出），这里改名避免遮蔽。
   keys: keyTable
 } = inject<KeyboardContext>('keyboardContext')!;
@@ -65,10 +70,6 @@ const rowsPerColumn = computed(() => {
   return Math.max(1, Math.min(MAX_ROWS, Math.floor((available + 2) / KEY_SIZE)));
 });
 
-function toUint16Hex(num: number): string {
-  return "0x" + (num & 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
-}
-
 /**
  * 普通按键真正参与操作的页面：映射、动态按键、宏、调试、示波器、统计信息。
  * 这些页面里按键显示各自对应的信息（宏页面与键盘上的键位一致，只展示映射内容）；
@@ -76,9 +77,9 @@ function toUint16Hex(num: number): string {
  */
 const ACTIVE_TABS = ['KeymapPanel', 'DynamicKeyPanel', 'MacroPanel', 'DebugPanel', 'OscilloscopePanel', 'StatisticsPanel'];
 const isActive = computed(() => ACTIVE_TABS.includes(tabSelection.value ?? ''));
+const keymapMode = computed(() => ['KeymapPanel', 'DynamicKeyPanel', 'MacroPanel'].includes(tabSelection.value ?? ''));
 
-/** 统计视图：设备读回的每个键触发次数，尚未读取到时为空数组。 */
-const statisticsCounts = computed<number[]>(() => statistics.value?.key_counts ?? []);
+/** 统计视图与列表共用所选范围的计数，尚未读取到时为空数组。 */
 const hasStatistics = computed(() => statisticsCounts.value.length > 0);
 /** 触发次数最多的按键，用于把次数换算成热力强度。 */
 const statisticsHighest = computed(() => statisticsCounts.value.reduce(
@@ -96,7 +97,14 @@ const normalKeys = computed(() => {
   const tab = tabSelection.value;
   const theme: 'light' | 'dark' = store.themeName === 'light' ? 'light' : 'dark';
   const highest = Math.max(1, statisticsHighest.value);
-  const keys: { id: number; labels: string[]; tooltip: string[]; color?: string }[] = [];
+  const keys: {
+    id: number;
+    labels: string[];
+    tooltip: string[];
+    color?: string;
+    displayKeyItem?: KeyBindingItem;
+    dynamicKeyType?: string;
+  }[] = [];
   for (let id = 0; id < layer.length; id++) {
     if (layoutIds.has(id)) continue;
     const binding = layer[id];
@@ -104,23 +112,19 @@ const normalKeys = computed(() => {
     // 编号默认显示（统计视图读到读数后，位置让给触发次数）
     labels[0] = id.toString();
     let color: string | undefined;
+    let displayKeyItem: KeyBindingItem | undefined;
+    let dynamicKeyType: string | undefined;
     const tooltip: string[] = [`ID: ${id}`];
     /** 统计视图：与 Key.vue 一致，只有读到设备读数时键帽和提示才按统计信息展示。 */
     const statisticsMode = active && tab === 'StatisticsPanel' && hasStatistics.value;
     if (active) {
-      if (tab === 'KeymapPanel' || tab === 'DynamicKeyPanel' || tab === 'MacroPanel') {
-        // 映射 / 动态按键 / 宏：与键盘上的键位一致——按映射内容分两行（动态键为类型 + 编号），不显示按键编号
-        const dynamicKeyIndex = (binding >> 8) & 0xFF;
+      if (keymapMode.value) {
+        // 与布局按键及 KeyTracker 共用映射内容和提示，动态键类型补充在提示中。
+        labels[0] = "";
+        displayKeyItem = getKeyBindingDisplay(binding, t);
         if ((binding & 0xFF) === ekc.Keycode.DynamicKey) {
-          const dynamicKey = dynamicKeys.value[dynamicKeyIndex];
-          const type = dynamicKey ? DynamicKeyToKeyName[dynamicKey.type as ekc.DynamicKeyType] : undefined;
-          labels[0] = "";
-          labels[6] = type ?? `Dynamic Key ${dynamicKeyIndex}`;
-          labels[9] = keyCodeToString(binding).mainString;
-        } else {
-          const { mainString, subString } = keyCodeToString(binding);
-          labels[0] = subString;
-          labels[6] = mainString;
+          const dynamicKey = dynamicKeys.value[(binding >> 8) & 0xFF];
+          dynamicKeyType = dynamicKey ? DynamicKeyToKeyName[dynamicKey.type as ekc.DynamicKeyType] : undefined;
         }
       } else if (tab === 'OscilloscopePanel') {
         // 示波器：与键盘上的键位一致——键帽只显示编号，被分析的键补通道号并用波形同色着色
@@ -142,30 +146,47 @@ const normalKeys = computed(() => {
         const key = keyTable.value[id];
         if (key) {
           labels[6] = key.state ? 'ON' : 'OFF';
+          color = debugKeyColor(key, store.themePrimaryColor, theme);
         }
       }
     }
-    // 提示内容与键盘上的键位一致：逐行列出键帽上的标签（统计视图跳过次数那一行），
-    // 且只有映射 / 动态按键面板附加 Keycode
+    // 非映射页面逐行列出键帽标签，统计视图跳过次数那一行。
     labels.forEach((label, index) => {
       if (statisticsMode && index === 0) return;
       if (label && label.trim() !== "") {
         tooltip.push(label.replace(/\t/g, " "));
       }
     });
-    if ((tab === 'KeymapPanel' || tab === 'DynamicKeyPanel') && binding) {
-      tooltip.push(`Keycode:  ${toUint16Hex(binding)}`);
-    }
     if (statisticsMode) {
       tooltip.push(`${t('statistics_panel_column_count')}: ${formatCount(statisticsCounts.value[id] ?? 0)}`);
     }
-    keys.push({ id, labels, color, tooltip });
+    keys.push({ id, labels, color, tooltip, displayKeyItem, dynamicKeyType });
   }
   return keys;
 });
 
 const columns = computed(() => Math.ceil(normalKeys.value.length / rowsPerColumn.value));
 const rows = computed(() => Math.min(normalKeys.value.length, rowsPerColumn.value));
+
+const keyRefs = new Map<number, InstanceType<typeof PlainKey>>();
+
+function setKeyRef(id: number, instance: Element | ComponentPublicInstance | null): void {
+  if (instance) keyRefs.set(id, instance as InstanceType<typeof PlainKey>);
+  else keyRefs.delete(id);
+}
+
+// 与主键盘一致：只对计数发生变化的键播放动画，初次读取和切换类型不触发。
+watch(() => [[...statisticsCounts.value], statisticsCountScope.value] as const,
+  ([counts, scope], [previousCounts, previousScope]) => {
+    if (tabSelection.value !== 'StatisticsPanel' || scope !== previousScope) return;
+    for (const key of normalKeys.value) {
+      const count = counts[key.id];
+      const previousCount = previousCounts[key.id];
+      if (count !== undefined && previousCount !== undefined && count !== previousCount) {
+        keyRefs.get(key.id)?.triggerRipple();
+      }
+    }
+  }, { flush: 'post' });
 
 /** 自上而下、从右往左填充：先排最右列，再向左一列一列铺开。 */
 function gridX(index: number): number {
@@ -228,6 +249,7 @@ function handleKeyMouseLeave(event: MouseEvent, id: number) {
         <PlainKey
           v-for="(key, index) in normalKeys"
           :key="key.id"
+          :ref="instance => setKeyRef(key.id, instance)"
           :x="gridX(index)"
           :y="gridY(index)"
           :width="1"
@@ -236,6 +258,8 @@ function handleKeyMouseLeave(event: MouseEvent, id: number) {
           :animate-position="false"
           :labels="key.labels"
           :color="key.color"
+          :animate-color="tabSelection !== 'DebugPanel'"
+          :pressed="tabSelection === 'DebugPanel' ? (keyTable[key.id]?.state ?? false) : undefined"
           :tooltip="key.tooltip"
           :selected="props.selectedKeys.includes(key.id)"
           :style="{
@@ -246,7 +270,18 @@ function handleKeyMouseLeave(event: MouseEvent, id: number) {
           @mouseenter="(event: MouseEvent) => handleKeyMouseEnter(event, key.id)"
           @mouseup="(event: MouseEvent) => handleKeyMouseUp(event, key.id)"
           @mouseleave="(event: MouseEvent) => handleKeyMouseLeave(event, key.id)"
-        />
+        >
+          <template v-if="key.displayKeyItem" #default>
+            <KeyBindingDisplay :item="key.displayKeyItem" />
+          </template>
+          <template v-if="key.displayKeyItem" #popover>
+            <div style="text-align: center; font-size: 12px;">
+              <div>ID: {{ key.id }}</div>
+              <KeyBindingDisplay :item="key.displayKeyItem" tooltip />
+              <div v-if="key.dynamicKeyType">{{ key.dynamicKeyType }}</div>
+            </div>
+          </template>
+        </PlainKey>
       </div>
     </template>
   </n-card>

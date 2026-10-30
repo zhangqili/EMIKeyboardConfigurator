@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, h, onMounted, inject, type Ref, ref, triggerRef, watch } from 'vue'
-import { DataTableColumns, MenuOption, NButton, NSpace, NTag, useMessage } from 'naive-ui'
+import { computed, h, onMounted, inject, type Ref, ref, triggerRef, watch, type Component } from 'vue'
+import { DataTableColumns, MenuOption, NButton, NIcon, NSpace, NTag, useMessage } from 'naive-ui'
 import { createI18n } from 'vue-i18n'
 import { useI18n } from "vue-i18n";
 import KeyTracker from '@/components/KeyTracker.vue';
@@ -11,12 +11,21 @@ import DynamicKeyMutexPanel from '@/views/DynamicKeyMutexPanel.vue';
 import DynamicKeyToggleKeyPanel from '@/views/DynamicKeyToggleKeyPanel.vue';
 import { storeToRefs } from 'pinia';
 import { useMainStore } from '@/store/main';
-import { keyBindingModifierToString, keyCodeToKeyName, keyModifierToKeyName, keyCodeToString, keyCodeToStringLabels, mapDynamicKey } from "@/apis/utils";
+import { keyBindingModifierToString, keyCodeToKeyName, keyModifierToKeyName, keyCodeToString, mapDynamicKey } from "@/apis/utils";
 import { Keycode } from 'emi-keyboard-controller';
 import * as ekc from 'emi-keyboard-controller';
 import PlainKey from "@/components/PlainKey.vue";
+import KeyBindingDisplay from '@/components/KeyBindingDisplay.vue';
+import { getKeyBindingDisplay } from '@/components/keyBindingDisplay';
+import { dynamicKeyIconMap } from '@/components/keyIcons';
 import { cloneDeep } from 'lodash';
 import KeyEditCell from '@/components/KeyEditCell.vue';
+import {
+  LinearScaleOutlined,
+  TouchAppOutlined,
+  ToggleOnOutlined,
+  CompareArrowsOutlined
+} from '@vicons/material';
 
 const { t } = useI18n();
 const message = useMessage();
@@ -52,16 +61,41 @@ const selectedKeys = defineModel<number[]>("selectedKeys", {
   default: () => [] 
 });
 
-const dynamic_key_types = [
-    { value: ekc.DynamicKeyType.DynamicKeyStroke, key: ekc.DynamicKeyType.DynamicKeyStroke, label: t('dynamic_key_panel_dks') },
-    { value: ekc.DynamicKeyType.DynamicKeyModTap, key: ekc.DynamicKeyType.DynamicKeyModTap, label: t('dynamic_key_panel_mt') },
-    { value: ekc.DynamicKeyType.DynamicKeyToggleKey, key: ekc.DynamicKeyType.DynamicKeyToggleKey, label: t('dynamic_key_panel_tk') },
-    { value: ekc.DynamicKeyType.DynamicKeyMutex, key: ekc.DynamicKeyType.DynamicKeyMutex, label: t('dynamic_key_panel_mutex') }
-];
+function renderIcon(icon: Component) {
+  return () => h(NIcon, null, { default: () => h(icon) });
+}
+
+const dynamic_key_types = computed<MenuOption[]>(() => [
+  {
+    value: ekc.DynamicKeyType.DynamicKeyStroke,
+    key: ekc.DynamicKeyType.DynamicKeyStroke,
+    label: t('dynamic_key_panel_dks'),
+    icon: renderIcon(LinearScaleOutlined)
+  },
+  {
+    value: ekc.DynamicKeyType.DynamicKeyModTap,
+    key: ekc.DynamicKeyType.DynamicKeyModTap,
+    label: t('dynamic_key_panel_mt'),
+    icon: renderIcon(TouchAppOutlined)
+  },
+  {
+    value: ekc.DynamicKeyType.DynamicKeyToggleKey,
+    key: ekc.DynamicKeyType.DynamicKeyToggleKey,
+    label: t('dynamic_key_panel_tk'),
+    icon: renderIcon(ToggleOnOutlined)
+  },
+  {
+    value: ekc.DynamicKeyType.DynamicKeyMutex,
+    key: ekc.DynamicKeyType.DynamicKeyMutex,
+    label: t('dynamic_key_panel_mutex'),
+    icon: renderIcon(CompareArrowsOutlined)
+  }
+]);
 
 interface DynamicKeyRow {
   index: number
   type: string
+  rawType?: ekc.DynamicKeyType
   bindings: number[]
 }
 
@@ -141,14 +175,28 @@ function editDynamicKey(index : number)
 
 function createColumns(): DataTableColumns<DynamicKeyRow> {
   return [
-    { title: t('dynamic_key_panel_index'), key: 'index' },
-    { title: t('dynamic_key_panel_type'), key: 'type' },
+    { title: t('dynamic_key_panel_index'), key: 'index', width: 80 },
+    {
+      title: t('dynamic_key_panel_type'),
+      key: 'type',
+      render(row) {
+        const icon = row.rawType ? dynamicKeyIconMap[row.rawType] : undefined;
+        return h('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
+          icon ? h(NIcon, { size: 18 }, { default: () => h(icon) }) : null,
+          h('span', row.type)
+        ]);
+      }
+    },
     {
       title: t('dynamic_key_panel_bindings'),
       key: 'bindings',
       render(row) {
         const keys = row.bindings.map((binding, index) => {
-          return h(PlainKey, { width:1, height:1, x:index, labels: keyCodeToStringLabels(binding) })
+          const item = getKeyBindingDisplay(binding, t);
+          return h(PlainKey, { key: index, width: 1, height: 1, x: index, y: 0, rotationAngle: 0 }, {
+            default: () => h(KeyBindingDisplay, { item }),
+            popover: () => h(KeyBindingDisplay, { item, tooltip: true }),
+          });
         })
         return h('div', { style: "height: 54px; width: 224px;" }, keys)
       }
@@ -157,10 +205,12 @@ function createColumns(): DataTableColumns<DynamicKeyRow> {
       title: t('dynamic_key_panel_actions'),
       key: 'actions',
       render(row) {
-        return [
-          h(NButton, { onClick: () => editDynamicKey(row.index) }, { default: () => t('edit') }),
-          h(NButton, { onClick: () => deleteDynamicKey(row.index) }, { default: () => t('delete') })
-        ]
+        return h(NSpace, null, {
+          default: () => [
+            h(NButton, { onClick: () => editDynamicKey(row.index) }, { default: () => t('edit') }),
+            h(NButton, { onClick: () => deleteDynamicKey(row.index) }, { default: () => t('delete') })
+          ]
+        });
       }
     }
   ]
@@ -208,10 +258,10 @@ const data = computed<DynamicKeyRow[]>(() => {
     var dynamic_key_rows : Array<DynamicKeyRow> = [];
     dynamicKeys.value.forEach((item,index) => {
       switch (item.type) {
-        case ekc.DynamicKeyType.DynamicKeyStroke: dynamic_key_rows.push({index: index,type: t('dynamic_key_panel_dks'), bindings: item.bindings}); break;
-        case ekc.DynamicKeyType.DynamicKeyModTap: dynamic_key_rows.push({index: index,type: t('dynamic_key_panel_mt'), bindings: item.bindings}); break;
-        case ekc.DynamicKeyType.DynamicKeyToggleKey: dynamic_key_rows.push({index: index,type: t('dynamic_key_panel_tk'), bindings: item.bindings}); break;
-        case ekc.DynamicKeyType.DynamicKeyMutex: dynamic_key_rows.push({index: index,type: t('dynamic_key_panel_mutex'), bindings: item.bindings}); break;
+        case ekc.DynamicKeyType.DynamicKeyStroke: dynamic_key_rows.push({index: index, type: t('dynamic_key_panel_dks'), rawType: item.type, bindings: item.bindings}); break;
+        case ekc.DynamicKeyType.DynamicKeyModTap: dynamic_key_rows.push({index: index, type: t('dynamic_key_panel_mt'), rawType: item.type, bindings: item.bindings}); break;
+        case ekc.DynamicKeyType.DynamicKeyToggleKey: dynamic_key_rows.push({index: index, type: t('dynamic_key_panel_tk'), rawType: item.type, bindings: item.bindings}); break;
+        case ekc.DynamicKeyType.DynamicKeyMutex: dynamic_key_rows.push({index: index, type: t('dynamic_key_panel_mutex'), rawType: item.type, bindings: item.bindings}); break;
         default: break;
       }
     });
@@ -243,12 +293,18 @@ const dynamic_key_mutex = computed({ get: () => dynamicKey.value as ekc.DynamicK
     </div>
     
       <n-card v-if="dynamicKey.type === ekc.DynamicKeyType.DynamicKeyStroke"
-        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('dynamic_key_panel_dks')">
-          <div style="flex: 1; display: flex; height: 100%;">
-            <n-scrollbar style="flex: 1; overflow-y: auto;">
-            <DynamicKeyStrokePanel v-model:dynamicKey="dynamic_key_stroke"></DynamicKeyStrokePanel>
-            </n-scrollbar>
+        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;">
+        <template #header>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <n-icon size="20"><LinearScaleOutlined /></n-icon>
+            <span>{{ t('dynamic_key_panel_dks') }}</span>
           </div>
+        </template>
+        <div style="flex: 1; display: flex; height: 100%;">
+          <n-scrollbar style="flex: 1; overflow-y: auto;">
+            <DynamicKeyStrokePanel v-model:dynamicKey="dynamic_key_stroke"></DynamicKeyStrokePanel>
+          </n-scrollbar>
+        </div>
         <template #header-extra>
           <n-button style="margin-left: 12px;" @click="cancelDynamicKey">
               {{ t('cancel') }}
@@ -260,7 +316,13 @@ const dynamic_key_mutex = computed({ get: () => dynamicKey.value as ekc.DynamicK
       </n-card>
       
       <n-card v-if="dynamicKey.type === ekc.DynamicKeyType.DynamicKeyModTap"
-        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('dynamic_key_panel_mt')">
+        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;">
+        <template #header>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <n-icon size="20"><TouchAppOutlined /></n-icon>
+            <span>{{ t('dynamic_key_panel_mt') }}</span>
+          </div>
+        </template>
         <div style="flex: 1; display: flex; height: 100%;">
           <n-scrollbar style="flex: 1; overflow-y: auto;">
             <DynamicKeyModTapPanel v-model:dynamicKey="dynamic_key_mt"></DynamicKeyModTapPanel>
@@ -277,7 +339,13 @@ const dynamic_key_mutex = computed({ get: () => dynamicKey.value as ekc.DynamicK
       </n-card>
       
       <n-card v-if="dynamicKey.type === ekc.DynamicKeyType.DynamicKeyToggleKey"
-        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('dynamic_key_panel_tk')">
+        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;">
+        <template #header>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <n-icon size="20"><ToggleOnOutlined /></n-icon>
+            <span>{{ t('dynamic_key_panel_tk') }}</span>
+          </div>
+        </template>
         <div style="flex: 1; display: flex; height: 100%;">
           <n-scrollbar style="flex: 1; overflow-y: auto;">
             <DynamicKeyToggleKeyPanel v-model:dynamicKey="dynamic_key_tk"></DynamicKeyToggleKeyPanel>
@@ -294,11 +362,17 @@ const dynamic_key_mutex = computed({ get: () => dynamicKey.value as ekc.DynamicK
       </n-card>
       
       <n-card v-if="dynamicKey.type === ekc.DynamicKeyType.DynamicKeyMutex"
-      style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;" :title="t('dynamic_key_panel_mutex')">
-      <div style="flex: 1; display: flex; height: 100%;">
-        <n-scrollbar style="flex: 1; overflow-y: auto;">
-          <DynamicKeyMutexPanel v-model:dynamicKey="dynamic_key_mutex"></DynamicKeyMutexPanel>
-        </n-scrollbar>
+        style="height: 100%;" content-style="flex: 1; display: flex; flex-direction: column; overflow-y: auto;">
+        <template #header>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <n-icon size="20"><CompareArrowsOutlined /></n-icon>
+            <span>{{ t('dynamic_key_panel_mutex') }}</span>
+          </div>
+        </template>
+        <div style="flex: 1; display: flex; height: 100%;">
+          <n-scrollbar style="flex: 1; overflow-y: auto;">
+            <DynamicKeyMutexPanel v-model:dynamicKey="dynamic_key_mutex"></DynamicKeyMutexPanel>
+          </n-scrollbar>
         </div>
         <template #header-extra>
           <n-button style="margin-left: 12px;" @click="cancelDynamicKey">

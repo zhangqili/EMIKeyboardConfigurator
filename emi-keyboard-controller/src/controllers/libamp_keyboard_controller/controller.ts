@@ -1,4 +1,4 @@
-import { DynamicKey, DynamicKeyModTap, DynamicKeyMutex, DynamicKeyStroke4x4, DynamicKeyToggleKey, DynamicKeyType, IDynamicKey, KeyboardController, getEMIPathIdentifier, KeyboardKeycode, IAdvancedKey, IRGBBaseConfig, IRGBConfig, FirmwareVersion, MacroAction, IMacroAction, IFeature, Feature, ScriptLevel, Keycode, KeyboardKeyEvent, KeyboardConfigCode, BootloaderFeature, IStatistics, KeyboardStatistics, normalizeStatistics} from "./../../interface";
+import { DynamicKey, DynamicKeyModTap, DynamicKeyMutex, DynamicKeyStroke4x4, DynamicKeyToggleKey, DynamicKeyType, IDynamicKey, KeyboardController, getEMIPathIdentifier, KeyboardKeycode, IAdvancedKey, IRGBBaseConfig, IRGBConfig, FirmwareVersion, MacroAction, IMacroAction, IFeature, Feature, ScriptLevel, Keycode, KeyboardKeyEvent, KeyboardConfigCode, BootloaderFeature, IStatistics, KeyboardStatistics, normalizeStatistics, StatisticsCountScope} from "./../../interface";
 import semver, { SemVer } from 'semver';
 
 enum PacketCode {
@@ -53,12 +53,14 @@ const LAYOUT_OPTIONS_OFFSET = 3;
 const RECORD_KEY_COUNT_HEADER_SIZE = 6;
 const RECORD_KEY_COUNT_ENTRY_SIZE = 6;
 const RECORD_KEY_COUNT_MAX_ENTRIES = Math.floor((REPORT_SIZE - RECORD_KEY_COUNT_HEADER_SIZE) / RECORD_KEY_COUNT_ENTRY_SIZE);
-const RECORD_RUNTIME_OFFSET = 4;
+const RECORD_UPTIME_OFFSET = 4;
+const RECORD_RUNTIME_OFFSET = 12;
 const MAX_STATISTICS_KEYS = 256;
 
 enum RecordSubCommand {
   RecordSubCommandRuntime = 0x00,
   RecordSubCommandKeyCount = 0x01,
+  RecordSubCommandKeyCountSinceBoot = 0x02,
 }
 
 interface PendingTransaction {
@@ -237,6 +239,13 @@ function decodeRuntime(packet: Uint8Array): number {
     const low = view.getUint32(RECORD_RUNTIME_OFFSET, true);
     const high = view.getUint32(RECORD_RUNTIME_OFFSET + 4, true);
     return high * 0x100000000 + low;
+}
+
+/** Runtime packet: uint64 uptime at byte 4 followed by uint64 total runtime at byte 12. */
+function decodeUptime(packet: Uint8Array): number | undefined {
+    if (packet.byteLength < RECORD_UPTIME_OFFSET + 8) return undefined;
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+    return view.getUint32(RECORD_UPTIME_OFFSET + 4, true) * 0x100000000 + view.getUint32(RECORD_UPTIME_OFFSET, true);
 }
 
 /**
@@ -1183,18 +1192,26 @@ export class LibampKeyboardController extends KeyboardController {
         switch (buf[3]) {
             case RecordSubCommand.RecordSubCommandRuntime:
                 this.statistics = new KeyboardStatistics({
+                    ...this.statistics,
                     runtime: decodeRuntime(buf),
+                    uptime: decodeUptime(buf),
                     key_counts: this.statistics.key_counts,
                 });
                 break;
-            case RecordSubCommand.RecordSubCommandKeyCount: {
-                const key_counts = this.statistics.key_counts.length > 0
-                    ? [...this.statistics.key_counts]
+            case RecordSubCommand.RecordSubCommandKeyCount:
+            case RecordSubCommand.RecordSubCommandKeyCountSinceBoot: {
+                const field = buf[3] === RecordSubCommand.RecordSubCommandKeyCount
+                    ? 'key_counts' : 'key_counts_since_boot';
+                const entries = decodeKeyCountEntries(buf);
+                if (entries.length === 0) return;
+                const cached = this.statistics[field];
+                const key_counts = cached && cached.length > 0
+                    ? [...cached]
                     : new Array<number>(this.get_statistics_key_count()).fill(0);
-                mergeKeyCounts(key_counts, decodeKeyCountEntries(buf));
+                mergeKeyCounts(key_counts, entries);
                 this.statistics = new KeyboardStatistics({
-                    runtime: this.statistics.runtime,
-                    key_counts,
+                    ...this.statistics,
+                    [field]: key_counts,
                 });
                 break;
             }
@@ -1893,16 +1910,26 @@ export class LibampKeyboardController extends KeyboardController {
         let runtime = 0;
         await this.enqueueCommand(packet, 200, (response) => {
             runtime = decodeRuntime(response);
+            this.statistics.uptime = decodeUptime(response);
         }, session);
         return runtime;
     }
 
     /** 分页读取所有按键的触发次数，返回按 key_index 排列的数组。 */
     async read_key_counts(session?: TransactionSession): Promise<number[]> {
+        return this.readStatisticsKeyCounts(RecordSubCommand.RecordSubCommandKeyCount, session);
+    }
+
+    /** 分页读取本次启动后所有按键的触发次数。 */
+    async read_key_counts_since_boot(session?: TransactionSession): Promise<number[]> {
+        return this.readStatisticsKeyCounts(RecordSubCommand.RecordSubCommandKeyCountSinceBoot, session);
+    }
+
+    private async readStatisticsKeyCounts(subCommand: RecordSubCommand, session?: TransactionSession): Promise<number[]> {
         const key_count = this.get_statistics_key_count();
         const key_counts = new Array<number>(key_count).fill(0);
         for (const page of paginateKeyIndices(key_count)) {
-            const packet = this.buildStatisticsPacket(PacketCode.PacketCodeGet, RecordSubCommand.RecordSubCommandKeyCount);
+            const packet = this.buildStatisticsPacket(PacketCode.PacketCodeGet, subCommand);
             encodeKeyCountEntries(packet, page.map(key_index => ({ key_index, count: 0 })));
             await this.enqueueCommand(packet, 200, (response) => {
                 mergeKeyCounts(key_counts, decodeKeyCountEntries(response));
@@ -1913,9 +1940,20 @@ export class LibampKeyboardController extends KeyboardController {
 
     /** 读取并缓存运行时长与按键计数。 */
     async read_statistics(session?: TransactionSession): Promise<IStatistics> {
-        const key_counts = await this.read_key_counts(session);
+        return this.readStatistics('all', session);
+    }
+
+    /** 读取运行时长和所选类型的按键计数，保留另一类型的缓存。 */
+    async read_statistics_for_scope(scope: StatisticsCountScope, session?: TransactionSession): Promise<IStatistics> {
+        return this.readStatistics(scope, session);
+    }
+
+    private async readStatistics(scope: StatisticsCountScope | 'all', session?: TransactionSession): Promise<IStatistics> {
+        const counts: Partial<IStatistics> = {};
+        if (scope !== 'boot') counts.key_counts = await this.read_key_counts(session);
+        if (scope !== 'total') counts.key_counts_since_boot = await this.read_key_counts_since_boot(session);
         const runtime = await this.read_runtime(session);
-        this.statistics = new KeyboardStatistics({ runtime, key_counts });
+        this.statistics = new KeyboardStatistics({ ...this.statistics, ...counts, runtime });
         this.dispatchEvent(new Event('updateStatistics'));
         return this.statistics;
     }
@@ -1944,8 +1982,12 @@ export class LibampKeyboardController extends KeyboardController {
     /** 写入运行时长与按键计数，并同步本地缓存。 */
     async write_statistics(statistics: IStatistics, session?: TransactionSession): Promise<void> {
         const next = normalizeStatistics(statistics);
+        // Statistics writes/reset change persisted totals, never the current boot clock.
+        next.uptime = this.statistics.uptime;
         await this.write_key_counts(next.key_counts, session);
         await this.write_runtime(next.runtime, session);
+        // 本次计数由固件用累计计数减去启动快照计算；写入累计值后须重新读取。
+        next.key_counts_since_boot = await this.read_key_counts_since_boot(session);
         this.statistics = next;
         this.dispatchEvent(new Event('updateStatistics'));
     }

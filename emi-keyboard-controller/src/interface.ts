@@ -1,6 +1,7 @@
 
 import { detectUSBDevice, type DfuUsbFilter } from './dfu/web-dfu';
 import type { USBDevice } from './dfu/webusb-types';
+import type { ControllerMenuItem } from './controllerMenu';
 
 export type DeviceInfo = {
   vendorId: number;
@@ -925,6 +926,8 @@ export class Feature implements IFeature {
     bootloader: BootloaderFeature = new BootloaderFeature(false);
 }
 
+export type StatisticsCountScope = 'total' | 'boot';
+
 /**
  * Usage statistics reported by the `PACKET_DATA_RECORD` packet.
  *
@@ -935,17 +938,26 @@ export class Feature implements IFeature {
 export interface IStatistics {
     /** Total powered-on time in milliseconds. */
     runtime: number;
+    /** Current boot time in milliseconds, derived from g_keyboard_tick; optional per controller. */
+    uptime?: number;
     /** Press counter per key index; the index is the key id used by keymap/debug packets. */
     key_counts: number[];
+    /** Press counters since this boot, indexed by physical key id. */
+    key_counts_since_boot: number[];
 }
 
 export class KeyboardStatistics implements IStatistics {
     runtime: number;
+    uptime?: number;
     key_counts: number[];
+    key_counts_since_boot: number[];
 
     constructor(statistics: Partial<IStatistics> = {}) {
         this.runtime = statistics.runtime ?? 0;
+        this.uptime = statistics.uptime;
         this.key_counts = statistics.key_counts ? [...statistics.key_counts] : [];
+        this.key_counts_since_boot = statistics.key_counts_since_boot
+            ? [...statistics.key_counts_since_boot] : [];
     }
 }
 
@@ -958,7 +970,9 @@ export function normalizeStatistics(statistics: Partial<IStatistics> & { key_cou
     }
     return new KeyboardStatistics({
         runtime: Number(statistics.runtime) || 0,
+        uptime: statistics.uptime === undefined ? undefined : Number(statistics.uptime) || 0,
         key_counts,
+        key_counts_since_boot: statistics.key_counts_since_boot?.map(value => Number(value) || 0) ?? [],
     });
 }
 
@@ -1168,6 +1182,7 @@ export interface IKeyboardController{
     get_statistics(): IStatistics;
     set_statistics(statistics: IStatistics): void;
     read_statistics(): Promise<IStatistics>;
+    read_statistics_for_scope(scope: StatisticsCountScope): Promise<IStatistics>;
     write_statistics(statistics: IStatistics): Promise<void>;
     reset_statistics(): Promise<void>;
     get_script_source(): string;
@@ -1176,6 +1191,13 @@ export interface IKeyboardController{
     set_script_bytecode(bytecode : Uint8Array) : void;
     get_readme_markdown() : string;
     get_feature() : IFeature;
+    /**
+     * 本型号为配置器菜单提供的页面/动作声明。
+     *
+     * 必须**同步**返回纯数据（不含组件、URL 或可执行字符串），由宿主决定是否显示、
+     * 如何排序与用什么图标；型号不提供扩展项时返回空数组。
+     */
+    get_menu_items() : ControllerMenuItem[];
     emit(event : KeyboardKeyEvent, use_keymap : boolean) : void;
 }
 
@@ -1271,6 +1293,9 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
         this.statistics = normalizeStatistics(statistics);
     }
     async read_statistics(): Promise<IStatistics> {
+        return this.statistics;
+    }
+    async read_statistics_for_scope(scope: StatisticsCountScope): Promise<IStatistics> {
         return this.statistics;
     }
     async write_statistics(statistics: IStatistics): Promise<void> {
@@ -1509,6 +1534,13 @@ export abstract class KeyboardController implements IKeyboardController, EventTa
     }
     get_feature(): IFeature {
         return new Feature();
+    }
+    /**
+     * 默认没有扩展页面：不实现该方法的型号行为与之前完全一致。
+     * 具体型号在 `src/pages/manifest.ts` 里声明描述符后在此返回。
+     */
+    get_menu_items(): ControllerMenuItem[] {
+        return [];
     }
 }
 

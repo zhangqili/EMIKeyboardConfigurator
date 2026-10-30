@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, inject, type Ref, reactive, ref, type CSSProperties  } from "vue";
+import { computed, inject, type Ref, reactive, ref, watch, type CSSProperties  } from "vue";
 import * as kle from "@ijprest/kle-serial";
 import { useI18n } from "vue-i18n";
 import {useMainStore} from "@/store/main"
 import * as ekc from "emi-keyboard-controller";
 import { storeToRefs } from "pinia";
 import { NPopover, NButton} from 'naive-ui'
-import { DynamicKeyToKeyName, keyCodeToString, keyModeDisplayMap, rgbModeDisplayMap, rgbToHex, oscilloscopeLineColors } from "@/apis/utils";
+import { DynamicKeyToKeyName, keyModeDisplayMap, rgbModeDisplayMap, rgbToHex, oscilloscopeLineColors } from "@/apis/utils";
 import { formatCount, statisticsHeatColor } from "@/views/statistics/statistics";
 import PlainKey from "./PlainKey.vue";
+import { debugKeyColor } from "./debugKeyColor";
+import KeyBindingDisplay from "./KeyBindingDisplay.vue";
+import { getKeyBindingDisplay } from "./keyBindingDisplay";
 
 const store = useMainStore();
 const { t } = useI18n();
@@ -20,7 +23,8 @@ interface KeyboardContext {
   dynamicKeys: Ref<ekc.IDynamicKey[]>;
   currentLayerIndex: Ref<number>;
   tabSelection: Ref<string | null>;
-  statistics: Ref<ekc.IStatistics>;
+  statisticsCountScope: Ref<'total' | 'boot'>;
+  statisticsCounts: Ref<number[]>;
 }
 
 const { 
@@ -30,13 +34,22 @@ const {
   currentLayerIndex, 
   tabSelection,
   dynamicKeys,
-  statistics
+  statisticsCountScope,
+  statisticsCounts
 } = inject<KeyboardContext>('keyboardContext')!;
 
 const emit = defineEmits(['click', 'mousedown', 'mouseenter', 'mouseup', 'mouseleave']);
 
-/** 统计视图：设备读回的每个键触发次数，尚未读取到时为空数组。 */
-const statisticsCounts = computed<number[]>(() => statistics.value?.key_counts ?? []);
+const keymapMode = computed(() => ['KeymapPanel', 'MacroPanel', 'DynamicKeyPanel'].includes(tabSelection.value ?? ''));
+const keyBinding = computed(() => keymap.value?.[currentLayerIndex.value]?.[props.id] ?? 0);
+const displayKeyItem = computed(() => getKeyBindingDisplay(keyBinding.value, t));
+const dynamicKeyType = computed(() => {
+  if ((keyBinding.value & 0xFF) !== ekc.Keycode.DynamicKey) return;
+  const dynamicKey = dynamicKeys.value[(keyBinding.value >> 8) & 0xFF];
+  return dynamicKey ? DynamicKeyToKeyName[dynamicKey.type as ekc.DynamicKeyType] : undefined;
+});
+
+/** 统计视图与列表共用所选范围的计数，尚未读取到时为空数组。 */
 const hasStatistics = computed(() => statisticsCounts.value.length > 0);
 /** 只有在统计视图且已读到设备读数时，键帽才显示统计信息。 */
 const statisticsMode = computed(() => tabSelection.value === 'StatisticsPanel' && hasStatistics.value);
@@ -86,22 +99,6 @@ const labels = computed(() => {
     case "MacroPanel":
     case "DynamicKeyPanel": {
       labels = labels.map(() => "");
-      if (keymap.value != undefined) {
-        if((keymap.value[currentLayerIndex.value][props.id] & 0xFF) == ekc.Keycode.DynamicKey)
-        {
-          const strings = keyCodeToString(keymap.value[currentLayerIndex.value][props.id]);
-          const dk_id = ((keymap.value[currentLayerIndex.value][props.id] >> 8) & 0xFF)
-          //labels[0] = strings.subString;
-          labels[6] = DynamicKeyToKeyName[dynamicKeys.value[dk_id].type as ekc.DynamicKeyType];
-          labels[9] = strings.mainString;
-        }
-        else
-        {
-          var strings = keyCodeToString(keymap.value[currentLayerIndex.value][props.id]);
-          labels[0] = strings.subString;
-          labels[6] = strings.mainString;
-        }
-      }
       break;
     }
     case "RGBPanel": {
@@ -151,6 +148,10 @@ const labels = computed(() => {
 });
 
 const color = computed(() => {
+  if (tabSelection.value === 'DebugPanel') {
+    return debugKeyColor(advancedKeys.value[props.id], store.themePrimaryColor,
+      store.themeName === 'light' ? 'light' : 'dark');
+  }
   // 统计视图把键盘画成热力图：触发过的按键按使用频率着色，未触发过的保持默认底色。
   if (statisticsMode.value) {
     const count = statisticsCounts.value[props.id] ?? 0;
@@ -182,11 +183,15 @@ const props = defineProps([
   "id",
 ]);
 
-function toUint16Hex(num: number): string {
-  // 确保数字在 uint16 范围内 (0 - 65535)
-  const safeNum = num & 0xFFFF; 
-  return "0x" + safeNum.toString(16).toUpperCase().padStart(4, '0');
-}
+const plainKeyRef = ref<InstanceType<typeof PlainKey> | null>(null);
+// Only counter updates ripple; scope switches, unchanged refreshes and initial reads do not.
+watch(() => [statisticsCounts.value[props.id], statisticsCountScope.value] as const,
+  ([count, scope], [previousCount, previousScope]) => {
+    if (statisticsMode.value && scope === previousScope
+        && count !== undefined && previousCount !== undefined && count !== previousCount) {
+      plainKeyRef.value?.triggerRipple();
+    }
+  }, { flush: 'post' });
 
 const tooltipContent = computed(() => {
   const content = [];
@@ -207,9 +212,6 @@ const tooltipContent = computed(() => {
   if (tabSelection.value === 'RGBPanel' && rgbConfigs.value[props.id]) {
      content.push(`Color: ${rgbToHex(rgbConfigs.value[props.id].rgb)}`);
   }
-  if ((tabSelection.value === 'KeymapPanel' || tabSelection.value === 'DynamicKeyPanel' )&& keymap.value[currentLayerIndex.value][props.id]) {
-     content.push(`Keycode:  ${toUint16Hex(keymap.value[currentLayerIndex.value][props.id])}`);
-  }
   if (statisticsMode.value) {
      content.push(`${t('statistics_panel_column_count')}: ${formatCount(statisticsCounts.value[props.id] ?? 0)}`);
   }
@@ -219,11 +221,14 @@ const tooltipContent = computed(() => {
 
 <template>
   <PlainKey
+    ref="plainKeyRef"
     :x="x" :y="y" 
     :width="width" :height="height" 
     :rotationX="rotationX" :rotationY="rotationY" :rotationAngle="rotationAngle"
     :labels="labels" 
     :color="color"
+    :animate-color="tabSelection !== 'DebugPanel'"
+    :pressed="tabSelection === 'DebugPanel' ? (advancedKeys[id]?.state ?? false) : undefined"
     :selected="selected"
     :tooltip="tooltipContent" 
     @click="$emit('click', $event)"
@@ -231,7 +236,18 @@ const tooltipContent = computed(() => {
     @mouseenter="$emit('mouseenter', $event)"
     @mouseup="$emit('mouseup', $event)"
     @mouseleave="$emit('mouseleave', $event)"
-  />
+  >
+    <template v-if="keymapMode" #default>
+      <KeyBindingDisplay :item="displayKeyItem" />
+    </template>
+    <template v-if="keymapMode" #popover>
+      <div style="text-align: center; font-size: 12px;">
+        <div>ID: {{ id }}</div>
+        <KeyBindingDisplay :item="displayKeyItem" tooltip />
+        <div v-if="dynamicKeyType">{{ dynamicKeyType }}</div>
+      </div>
+    </template>
+  </PlainKey>
 </template>
 
 <style scoped>

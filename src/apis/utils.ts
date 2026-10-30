@@ -2,6 +2,64 @@ import { Keycode, KeyMode, KeyModifier, MouseKeycode, KeyboardKeycode, RGBMode, 
 import * as kle from "@ijprest/kle-serial";
 import createMqjsCompiler from '@/wasm/mqjs_wasm';
 import wasmBinaryUrl from '@/wasm/mqjs_wasm.wasm?url';
+import { i18n } from '@/locales/i18n';
+
+function translateKey(key: string, fallback: string): string {
+  try {
+    if (i18n?.global) {
+      const g = i18n.global as any;
+      if (typeof g.te === 'function' && g.te(key)) {
+        return typeof g.t === 'function' ? String(g.t(key)) : fallback;
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return fallback;
+}
+
+function createLocalizedProxy<T extends Record<any, any>>(
+  rawMap: T,
+  prefix: string,
+  enumObj?: Record<any, any>
+): T {
+  return new Proxy(rawMap, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' || typeof prop === 'number') {
+        try {
+          if (i18n?.global) {
+            const g = i18n.global as any;
+            // 读取响应式 locale.value，确保语言切换时触发 Vue 视图重新渲染
+            const _ = g.locale?.value;
+            const keyName = enumObj ? enumObj[prop] : prop;
+            if (keyName !== undefined) {
+              const i18nKey = prefix + keyName;
+              if (typeof g.te === 'function' && g.te(i18nKey)) {
+                return String(g.t(i18nKey));
+              }
+            }
+            const fallbackKey = prefix + prop;
+            if (typeof g.te === 'function' && g.te(fallbackKey)) {
+              return String(g.t(fallbackKey));
+            }
+          }
+        } catch {
+          // fallback
+        }
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      return Reflect.has(target, prop);
+    },
+    ownKeys(target) {
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    }
+  });
+}
 
 /** 示波器波形配色，顺序即通道顺序（最多同时分析 4 个按键）。 */
 export const oscilloscopeLineColors = ['#ff2291', '#ffd700', '#38538a', '#ff4637'];
@@ -161,7 +219,7 @@ export const rgbModeDisplayMap: Record<RGBMode, string> = {
   [RGBMode.RgbModeBubble]: "Bubble"
 };
 
-export const keyCodeToKeyName: { [key in Keycode]: string } = {
+export const rawKeyCodeToKeyName: { [key in Keycode]: string } = {
   [Keycode.NoEvent]: 'No Event',
   [Keycode.ErrorOverflow]: 'Error Overflow',
   [Keycode.PostFail]: 'Post Fail',
@@ -356,7 +414,9 @@ export const keyCodeToKeyName: { [key in Keycode]: string } = {
   [Keycode.KeyTransparent]: '∇',
 };
 
-export const keyModifierToKeyName: { [key in KeyModifier]: string } = {
+export const keyCodeToKeyName: { [key in Keycode]: string } = createLocalizedProxy(rawKeyCodeToKeyName, 'keycode_', Keycode);
+
+export const rawKeyModifierToKeyName: { [key in KeyModifier]: string } = {
   [KeyModifier.KeyNoModifier]: 'No Modifier',
   [KeyModifier.KeyLeftCtrl]: 'Left Ctrl',
   [KeyModifier.KeyLeftShift]: 'Left Shift',
@@ -368,7 +428,9 @@ export const keyModifierToKeyName: { [key in KeyModifier]: string } = {
   [KeyModifier.KeyRightGui]: 'Right GUI',
 };
 
-export const MouseKeycodeToKeyName: { [key in MouseKeycode]: string } = {
+export const keyModifierToKeyName: { [key in KeyModifier]: string } = createLocalizedProxy(rawKeyModifierToKeyName, 'keymod_', KeyModifier);
+
+export const rawMouseKeycodeToKeyName: { [key in MouseKeycode]: string } = {
   [MouseKeycode.MouseLButton]: 'Mouse Left Button',
   [MouseKeycode.MouseRButton]: 'Mouse Right Button',
   [MouseKeycode.MouseMButton]: 'Mouse Middle Button',
@@ -384,7 +446,9 @@ export const MouseKeycodeToKeyName: { [key in MouseKeycode]: string } = {
   [MouseKeycode.MouseMoveRight]: 'Mouse Move Right',
 };
 
-export const KeyboardOperationToKeyName: { [key in KeyboardKeycode]: string } = {
+export const MouseKeycodeToKeyName: { [key in MouseKeycode]: string } = createLocalizedProxy(rawMouseKeycodeToKeyName, 'mouse_', MouseKeycode);
+
+export const rawKeyboardOperationToKeyName: { [key in KeyboardKeycode]: string } = {
   [KeyboardKeycode.KeyboardReboot]: 'Reboot',
   [KeyboardKeycode.KeyboardFactoryReset]: 'Factory Reset',
   [KeyboardKeycode.KeyboardSave]: 'Save to flash',
@@ -402,7 +466,9 @@ export const KeyboardOperationToKeyName: { [key in KeyboardKeycode]: string } = 
   [KeyboardKeycode.KeyboardConfigBase]: 'Config Base',
 };
 
-export const KeyboardConfigToKeyName: { [key in KeyboardConfigCode]: string } = {
+export const KeyboardOperationToKeyName: { [key in KeyboardKeycode]: string } = createLocalizedProxy(rawKeyboardOperationToKeyName, 'kb_op_', KeyboardKeycode);
+
+export const rawKeyboardConfigToKeyName: { [key in KeyboardConfigCode]: string } = {
   [KeyboardConfigCode.KeyboardConfigDebug]: 'Debug',
   [KeyboardConfigCode.KeyboardConfigNkro]: 'NKRO',
   [KeyboardConfigCode.KeyboardConfigWinlock]: 'Winlock',
@@ -412,14 +478,18 @@ export const KeyboardConfigToKeyName: { [key in KeyboardConfigCode]: string } = 
   [KeyboardConfigCode.KeyboardConfigNum]: 'Num',
 };
 
-export const LayerControlToKeyName: { [key in LayerControlKeycode]: string } = {
+export const KeyboardConfigToKeyName: { [key in KeyboardConfigCode]: string } = createLocalizedProxy(rawKeyboardConfigToKeyName, 'kb_cfg_', KeyboardConfigCode);
+
+export const rawLayerControlToKeyName: { [key in LayerControlKeycode]: string } = {
   [LayerControlKeycode.LayerMomentary]: 'Temporarily switch to',
   [LayerControlKeycode.LayerTurnOn]: 'Turn on',
   [LayerControlKeycode.LayerTurnOff]: 'Turn off',
   [LayerControlKeycode.LayerToggle]: 'Toggle',
 };
 
-export const JoystickKeycodeToKeyName: { [key in JoystickKeycode]: string } = {
+export const LayerControlToKeyName: { [key in LayerControlKeycode]: string } = createLocalizedProxy(rawLayerControlToKeyName, 'layer_ctrl_', LayerControlKeycode);
+
+export const rawJoystickKeycodeToKeyName: { [key in JoystickKeycode]: string } = {
   [JoystickKeycode.JoystickButton]: 'Joystick Button',
   [JoystickKeycode.JoystickPositive]: 'Positive',
   [JoystickKeycode.JoystickNegative]: 'Negative',
@@ -427,16 +497,20 @@ export const JoystickKeycodeToKeyName: { [key in JoystickKeycode]: string } = {
   [JoystickKeycode.JoystickWholeInvert]: 'Whole Invert',
 };
 
-export const ScriptKeycodeToKeyName: { [key in ScriptKeycode]: string } = {
+export const JoystickKeycodeToKeyName: { [key in JoystickKeycode]: string } = createLocalizedProxy(rawJoystickKeycodeToKeyName, 'joystick_', JoystickKeycode);
+
+export const rawScriptKeycodeToKeyName: { [key in ScriptKeycode]: string } = {
   [ScriptKeycode.ScriptWatch]: "Watch",
   [ScriptKeycode.ScriptStart]: "Start",
   [ScriptKeycode.ScriptStop]: "Stop",
   [ScriptKeycode.ScriptSuspend]: "Suspend",
   [ScriptKeycode.ScriptRestart]: "Restart",
   [ScriptKeycode.ScriptToggle]: "Toggle"
-}
+};
 
-export const GamepadKeycodeToKeyName: { [key in GamepadKeycode]: string } = {
+export const ScriptKeycodeToKeyName: { [key in ScriptKeycode]: string } = createLocalizedProxy(rawScriptKeycodeToKeyName, 'script_', ScriptKeycode);
+
+export const rawGamepadKeycodeToKeyName: { [key in GamepadKeycode]: string } = {
   [GamepadKeycode.GamepadUp]: "Up",
   [GamepadKeycode.GamepadDown]: "Down",
   [GamepadKeycode.GamepadLeft]: "Left",
@@ -465,9 +539,11 @@ export const GamepadKeycodeToKeyName: { [key in GamepadKeycode]: string } = {
   [GamepadKeycode.GamepadRightYNegative]: "RightYNegative",
   [GamepadKeycode.GamepadLTAnalog]: "LTAnalog",
   [GamepadKeycode.GamepadRTAnalog]: "RTAnalog"
-}
+};
 
-export const DynamicKeyToKeyName: { [key in DynamicKeyType]: string } = {
+export const GamepadKeycodeToKeyName: { [key in GamepadKeycode]: string } = createLocalizedProxy(rawGamepadKeycodeToKeyName, 'gamepad_', GamepadKeycode);
+
+export const rawDynamicKeyToKeyName: { [key in DynamicKeyType]: string } = {
   [DynamicKeyType.DynamicKeyNone]: "None",
   [DynamicKeyType.DynamicKeyStroke]: 'Dynamic Key Stroke',
   [DynamicKeyType.DynamicKeyModTap]: 'Mod Tap',
@@ -476,7 +552,9 @@ export const DynamicKeyToKeyName: { [key in DynamicKeyType]: string } = {
   [DynamicKeyType.DynamicKeyTypeNum]: ""
 };
 
-export const ConsumerKeyToKeyName: { [key in ConsumerKeycode]: string } = {
+export const DynamicKeyToKeyName: { [key in DynamicKeyType]: string } = createLocalizedProxy(rawDynamicKeyToKeyName, 'dynamic_key_', DynamicKeyType);
+
+export const rawConsumerKeyToKeyName: { [key in ConsumerKeycode]: string } = {
   [ConsumerKeycode.ConsumerSnapshot]: "Snapshot",
   [ConsumerKeycode.ConsumerBrightnessUp]: "Brightness Up",
   [ConsumerKeycode.ConsumerBrightnessDown]: "Brightness Down",
@@ -528,15 +606,19 @@ export const ConsumerKeyToKeyName: { [key in ConsumerKeycode]: string } = {
   [ConsumerKeycode.ConsumerAcSoftKeyLeft]: "Soft Key Left"
 };
 
-export const SystemKeyToKeyName: { [key in SystemRawKeycode]: string } = {
+export const ConsumerKeyToKeyName: { [key in ConsumerKeycode]: string } = createLocalizedProxy(rawConsumerKeyToKeyName, 'consumer_', ConsumerKeycode);
+
+export const rawSystemKeyToKeyName: { [key in SystemRawKeycode]: string } = {
   [SystemRawKeycode.SystemPowerDown]: "Power Down",
   [SystemRawKeycode.SystemSleep]: "Sleep",
   [SystemRawKeycode.SystemWakeUp]: "Wake Up",
   [SystemRawKeycode.SystemRestart]: "Restart",
   [SystemRawKeycode.SystemDisplayToggleIntExt]: "Display Toggle Int Ext"
-}
+};
 
-export const MIDIKeyToKeyName: { [key in MIDIKeycode]: string } = {
+export const SystemKeyToKeyName: { [key in SystemRawKeycode]: string } = createLocalizedProxy(rawSystemKeyToKeyName, 'sys_', SystemRawKeycode);
+
+export const rawMIDIKeyToKeyName: { [key in MIDIKeycode]: string } = {
   [MIDIKeycode.On]: "MIDI On",
   [MIDIKeycode.Off]: "MIDI Off",
   [MIDIKeycode.Toggle]: "MIDI Toggle",
@@ -694,7 +776,9 @@ export const MIDIKeyToKeyName: { [key in MIDIKeycode]: string } = {
   [MIDIKeycode.PitchBendUp]: "Pitch Bend Up",
 };
 
-export const MacroKeycodeToKeyName: { [key in MacroKeycode]: string } = {
+export const MIDIKeyToKeyName: { [key in MIDIKeycode]: string } = createLocalizedProxy(rawMIDIKeyToKeyName, 'midi_', MIDIKeycode);
+
+export const rawMacroKeycodeToKeyName: { [key in MacroKeycode]: string } = {
   [MacroKeycode.MacroEnd]: "End",
   [MacroKeycode.MacroRecordingStart]: "Start Recording",
   [MacroKeycode.MacroRecordingStop]: "Stop Recording",
@@ -707,6 +791,8 @@ export const MacroKeycodeToKeyName: { [key in MacroKeycode]: string } = {
   [MacroKeycode.MacroPlayingPause]: "Pause Playing",
   [MacroKeycode.MacroBegin]: ""
 };
+
+export const MacroKeycodeToKeyName: { [key in MacroKeycode]: string } = createLocalizedProxy(rawMacroKeycodeToKeyName, 'macro_', MacroKeycode);
 
 export const MIDINoteName: string[] =
 [
@@ -766,7 +852,10 @@ export function keyCodeToString(keycode: number): {mainString: string, subString
         break;
       case Keycode.LayerControl:
         subString = LayerControlToKeyName[((modifier >> 4) & 0x0F) as LayerControlKeycode];
-        mainString = "Layer" + ((modifier) & 0x0F).toString();
+        {
+          const layerPrefix = translateKey('key_layer_prefix', "Layer ");
+          mainString = layerPrefix + ((modifier) & 0x0F).toString();
+        }
         break;
       case Keycode.KeyboardOperation:
         if ((modifier & 0x3F) < KeyboardKeycode.KeyboardConfigBase) {
@@ -776,13 +865,13 @@ export function keyCodeToString(keycode: number): {mainString: string, subString
         {
           switch ((modifier >> 6) & 0x03) {
             case 0:
-              subString = "Turn off";
+              subString = translateKey('key_turn_off', "Turn off");
               break;
             case 1:
-              subString = "Turn on";
+              subString = translateKey('key_turn_on', "Turn on");
               break;
             case 2:
-              subString = "Toggle";
+              subString = translateKey('key_toggle', "Toggle");
               break;
             default:
               break;
@@ -791,10 +880,13 @@ export function keyCodeToString(keycode: number): {mainString: string, subString
         }
         break;
       case Keycode.KeyUser:
-        mainString = "User " + modifier.toString();
+        {
+          const userPrefix = translateKey('key_user_prefix', "User ");
+          mainString = userPrefix + modifier.toString();
+        }
         break;
       case Keycode.DynamicKey:
-        subString = "Dynamic Key"
+        subString = translateKey('key_selector_dynamic_key', "Dynamic Key");
         mainString = modifier.toString();
         break;
       case Keycode.ConsumerCollection:
@@ -804,27 +896,27 @@ export function keyCodeToString(keycode: number): {mainString: string, subString
         mainString = SystemKeyToKeyName[modifier as SystemRawKeycode];
         break;
       case Keycode.JoystickCollection:
-        subString = "Joystick";
+        subString = translateKey('key_selector_joystick', "Joystick");
         mainString = JoystickKeycodeToKeyName[((modifier >> 5) & 0x0F) as LayerControlKeycode] + ((modifier) & 0x1F).toString();
         break;
       case Keycode.ScriptCollection:
-        subString = "Script";
+        subString = translateKey('key_selector_script', "Script");
         mainString = ScriptKeycodeToKeyName[modifier as ScriptKeycode];
         break;
       case Keycode.GamepadCollection:
-        subString = "Gamepad";
+        subString = translateKey('key_selector_gamepad', "Gamepad");
         mainString = GamepadKeycodeToKeyName[modifier as GamepadKeycode];
         break;
       case Keycode.MIDICollection:
-        subString = "MIDI";
+        subString = translateKey('key_selector_midi', "MIDI");
         mainString = MIDIKeyToKeyName[modifier as MIDIKeycode].toString();
         break;
       case Keycode.MIDINote:
-        subString = "MIDI Note";
+        subString = translateKey('key_selector_midi_note', "MIDI Note");
         mainString = MIDINoteName[modifier%12]+((modifier-modifier%12)/12).toString();
         break;
       case Keycode.MacroCollection:
-        subString = "Macro";
+        subString = translateKey('key_selector_macro', "Macro");
         mainString = MacroKeycodeToKeyName[((modifier>>4)&0x0F) as MacroKeycode]+(modifier&0x0F).toString();
         break;
     }
