@@ -104,7 +104,7 @@ watch(deviceBusy, (busy) => {
 });
 
 provide('keyboardContext', {
-  keyboardKeys, advancedKeys, keys, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics,
+  keyboardKeys, advancedKeys, keys, rgbBaseConfig, rgbConfigs, keymap, dynamicKeys, currentLayerIndex, tabSelection, statistics,
   statisticsCountScope, statisticsCounts
 });
 
@@ -427,6 +427,7 @@ async function getController() {
   }
   currentLayerIndex.value = 0;
   triggerRef(keymap);
+  triggerRef(rgbConfigs);
 
 }
 
@@ -1129,10 +1130,9 @@ const selectionMode = computed(() => {
           <template #2>
             <div style="height: 100%; overflow-y: auto; display: flex; flex-direction: column;">
               <Transition name="fade" mode="out-in">
-                <!-- 内置面板：沿用原来那一整包 v-model 契约 -->
+                <!-- 内置面板：通过 v-model 传递面板参数；RGB 配置共享 keyboardContext 中的 ref。 -->
                 <component v-if="!isExtensionPage" :is="currentPanel" 
                 v-model:selectedKeys="selectedKeys"
-                v-model:rgbBaseConfig="rgbBaseConfig"
                 v-model:dynamicKey="dynamicKey"
                 v-model:dynamicKeyIndex="dynamicKeyIndex"
                 v-model:debugEvent="debugEvent"

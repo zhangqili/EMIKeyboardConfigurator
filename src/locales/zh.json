@@ -469,6 +469,12 @@
     "performance_panel_lower_deadzone" : "底部死区",
     "performance_panel_upper_bound" : "归一化函数上界",
     "performance_panel_lower_bound" : "归一化函数下界",
+    "performance_panel_title" : "性能模式",
+    "performance_panel_digital_desc" : "基础数字输入模式，无模拟行程触发",
+    "performance_panel_bounds" : "归一化范围",
+    "performance_legend_select_hint" : "点击选中该模式所有按键",
+    "performance_key_trigger" : "触发",
+    "performance_key_release" : "释放",
 
     "rgb_panel_main_title" : "基础层",
     "rgb_panel_sub_title" : "按键灯效",
@@ -479,6 +485,10 @@
     "rgb_panel_density" : "密度",
     "rgb_panel_direction" : "方向",
     "rgb_panel_brightness" : "亮度",
+    "rgb_panel_colors_title" : "色彩配置",
+    "rgb_panel_params_title" : "动效参数",
+    "rgb_panel_base_off_desc" : "所有灯效已关闭，选择上方模式开启灯效",
+    "rgb_panel_rainbow_desc" : "全光谱彩虹循环流动",
 
     "rgb_base_mode_off" : "关闭",
     "rgb_base_mode_blank" : "空白",

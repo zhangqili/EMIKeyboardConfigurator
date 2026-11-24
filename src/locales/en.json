@@ -469,6 +469,12 @@
     "performance_panel_lower_deadzone" : "Lower Deadzone",
     "performance_panel_upper_bound" : "Upper bound",
     "performance_panel_lower_bound" : "Lower bound",
+    "performance_panel_title" : "Performance Mode",
+    "performance_panel_digital_desc" : "Basic digital input mode, no analog actuation",
+    "performance_panel_bounds" : "Bounds",
+    "performance_legend_select_hint" : "Click to select all keys in this mode",
+    "performance_key_trigger" : "Trigger",
+    "performance_key_release" : "Release",
 
     "rgb_panel_main_title" : "Base Layer",
     "rgb_panel_sub_title" : "Key RGB Effects",
@@ -479,6 +485,10 @@
     "rgb_panel_density" : "Density",
     "rgb_panel_direction" : "Direction",
     "rgb_panel_brightness" : "Brightness",
+    "rgb_panel_colors_title" : "Colors",
+    "rgb_panel_params_title" : "Effect Parameters",
+    "rgb_panel_base_off_desc" : "All lighting effects are turned off. Select a mode above to enable lighting.",
+    "rgb_panel_rainbow_desc" : "Full spectrum rainbow wave",
 
     "rgb_base_mode_off" : "Off",
     "rgb_base_mode_blank" : "Blank",

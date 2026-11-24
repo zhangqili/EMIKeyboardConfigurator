@@ -4,9 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "pnpm --dir emi-keyboard-controller run build && vite",
+    "dev": "pnpm run build:controller && vite",
     "dev:fast": "vite",
-    "build": "cd emi-keyboard-controller && pnpm install && pnpm run build && cd .. && vue-tsc --noEmit && vite build",
+    "build": "pnpm run build:controller && vue-tsc --noEmit && vite build",
+    "build:controller": "pnpm --dir emi-keyboard-controller install --frozen-lockfile && pnpm --dir emi-keyboard-controller run build",
     "preview": "vite preview",
     "test": "vitest run src"
   },

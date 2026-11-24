@@ -12,12 +12,17 @@ import PlainKey from "./PlainKey.vue";
 import { debugKeyColor } from "./debugKeyColor";
 import KeyBindingDisplay from "./KeyBindingDisplay.vue";
 import { getKeyBindingDisplay } from "./keyBindingDisplay";
+import RgbKeyDisplay from "./RgbKeyDisplay.vue";
+import { useKeyRgbConfig } from "./keyRgbConfig";
+import PerformanceKeyDisplay from "./PerformanceKeyDisplay.vue";
+import { usePerformanceKeyConfig } from "./performanceKeyDisplay";
 
 const store = useMainStore();
 const { t } = useI18n();
 
 interface KeyboardContext {
   advancedKeys: Ref<ekc.IAdvancedKey[]>;
+  rgbBaseConfig: Ref<ekc.IRGBBaseConfig>;
   rgbConfigs: Ref<ekc.IRGBConfig[]>;
   keymap: Ref<number[][]>;
   dynamicKeys: Ref<ekc.IDynamicKey[]>;
@@ -29,6 +34,7 @@ interface KeyboardContext {
 
 const { 
   advancedKeys,
+  rgbBaseConfig,
   rgbConfigs, 
   keymap, 
   currentLayerIndex, 
@@ -41,6 +47,10 @@ const {
 const emit = defineEmits(['click', 'mousedown', 'mouseenter', 'mouseup', 'mouseleave']);
 
 const keymapMode = computed(() => ['KeymapPanel', 'MacroPanel', 'DynamicKeyPanel'].includes(tabSelection.value ?? ''));
+const isRgbPanel = computed(() => tabSelection.value === 'RGBPanel');
+const isPerformancePanel = computed(() => tabSelection.value === 'PerformancePanel');
+const { rgbMode, rgbSpeed, rgbColor, rgbOutputColor } = useKeyRgbConfig(rgbConfigs, () => props.id, rgbBaseConfig);
+const performanceConfig = usePerformanceKeyConfig(advancedKeys, () => props.id);
 const keyBinding = computed(() => keymap.value?.[currentLayerIndex.value]?.[props.id] ?? 0);
 const displayKeyItem = computed(() => getKeyBindingDisplay(keyBinding.value, t));
 const dynamicKeyType = computed(() => {
@@ -68,31 +78,7 @@ const labels = computed(() => {
   //console.debug(tabSelection.value);
   switch (tabSelection.value) {
     case "PerformancePanel": {
-      const advancedKey = advancedKeys.value[props.id];
-      if (advancedKey != undefined) {
-        const config = advancedKey.config;
-        labels = labels.map(() => "");
-        labels[0] = keyModeDisplayMap[config.mode];
-        switch (config.mode) {
-          case ekc.KeyMode.KeyAnalogNormalMode: {
-            labels[3] = `↓${Math.round(config.activation_value * 1000) / 10}\t↑${Math.round(config.deactivation_value * 1000) / 10}`;
-            break;
-          }
-          case ekc.KeyMode.KeyAnalogRapidMode: {
-            labels[3] = `↓${Math.round(config.trigger_distance * 1000) / 10}\t↑${Math.round(config.release_distance * 1000) / 10}`;
-            labels[6] = `↧${Math.round(config.upper_deadzone * 1000) / 10}\t↥${Math.round(config.lower_deadzone * 1000) / 10}`;
-            break;
-          }
-          case ekc.KeyMode.KeyAnalogSpeedMode: {
-            labels[3] = `↓${Math.round(config.trigger_speed * 1000) / 10}\t↑${Math.round(config.release_speed * 1000) / 10}`;
-            labels[6] = `↧${Math.round(config.upper_deadzone * 1000) / 10}\t↥${Math.round(config.lower_deadzone * 1000) / 10}`;
-            break;
-          }
-          default: {
-            break;
-          }
-        }
-      }
+      labels = labels.map(() => "");
       break;
     }
     case "KeymapPanel":
@@ -103,12 +89,6 @@ const labels = computed(() => {
     }
     case "RGBPanel": {
       labels = labels.map(() => "");
-      if(rgbConfigs.value[props.id])
-      {
-        labels[0] = rgbModeDisplayMap[rgbConfigs.value[props.id].mode];
-        labels[6] = `${Math.round(rgbConfigs.value[props.id].speed)}\t`;
-        labels[9] = rgbToHex(rgbConfigs.value[props.id].rgb);
-      }
       break;
     }
     case "DebugPanel": {
@@ -163,8 +143,9 @@ const color = computed(() => {
   if (tabSelection.value === 'OscilloscopePanel' && oscilloscopeChannel.value >= 0) {
     return oscilloscopeLineColors[oscilloscopeChannel.value % oscilloscopeLineColors.length];
   }
-  if(rgbConfigs.value[props.id])
-    return rgbToHex(rgbConfigs.value[props.id].rgb);
+  if (rgbConfigs.value?.[props.id]) {
+    return rgbOutputColor.value;
+  }
 })
 
 const props = defineProps([
@@ -240,12 +221,41 @@ const tooltipContent = computed(() => {
     <template v-if="keymapMode" #default>
       <KeyBindingDisplay :item="displayKeyItem" />
     </template>
+    <template v-else-if="isRgbPanel" #default>
+      <RgbKeyDisplay
+        :mode="rgbMode"
+        :speed="rgbSpeed"
+        :color="rgbColor"
+        :background-color="rgbOutputColor ?? null"
+      />
+    </template>
+    <template v-else-if="isPerformancePanel" #default>
+      <PerformanceKeyDisplay
+        :config="performanceConfig"
+        :key-id="id"
+      />
+    </template>
     <template v-if="keymapMode" #popover>
       <div style="text-align: center; font-size: 12px;">
         <div>ID: {{ id }}</div>
         <KeyBindingDisplay :item="displayKeyItem" tooltip />
         <div v-if="dynamicKeyType">{{ dynamicKeyType }}</div>
       </div>
+    </template>
+    <template v-else-if="isRgbPanel" #popover>
+      <RgbKeyDisplay
+        :mode="rgbMode"
+        :speed="rgbSpeed"
+        :color="rgbColor"
+        tooltip
+      />
+    </template>
+    <template v-else-if="isPerformancePanel" #popover>
+      <PerformanceKeyDisplay
+        :config="performanceConfig"
+        :key-id="id"
+        tooltip
+      />
     </template>
   </PlainKey>
 </template>

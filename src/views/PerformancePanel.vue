@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, inject, ref, type Ref } from 'vue'
-import { NCard, NButton, NCollapseTransition, NForm, NFormItem, NInputNumber, NScrollbar } from 'naive-ui'
+import { NCard, NButton, NCollapseTransition, NForm, NFormItem, NInputNumber, NScrollbar, NIcon, NEmpty } from 'naive-ui'
 import { useI18n } from "vue-i18n";
 import * as ekc from 'emi-keyboard-controller';
+import { getPerformanceModeIcon } from './performanceIcons';
 
 const { t } = useI18n();
 
@@ -61,10 +62,10 @@ const upper_bound = useSharedProperty('upper_bound', false);
 const lower_bound = useSharedProperty('lower_bound', false);
 
 const modes = computed(()=> [
-  { value: ekc.KeyMode.KeyDigitalMode, label: t('performance_panel_digital') },
-  { value: ekc.KeyMode.KeyAnalogNormalMode, label: t('performance_panel_analog_normal') },
-  { value: ekc.KeyMode.KeyAnalogRapidMode, label: t('performance_panel_analog_rapid') },
-  { value: ekc.KeyMode.KeyAnalogSpeedMode, label: t('performance_panel_analog_speed') }
+  { value: ekc.KeyMode.KeyDigitalMode, label: t('performance_panel_digital'), icon: getPerformanceModeIcon(ekc.KeyMode.KeyDigitalMode) },
+  { value: ekc.KeyMode.KeyAnalogNormalMode, label: t('performance_panel_analog_normal'), icon: getPerformanceModeIcon(ekc.KeyMode.KeyAnalogNormalMode) },
+  { value: ekc.KeyMode.KeyAnalogRapidMode, label: t('performance_panel_analog_rapid'), icon: getPerformanceModeIcon(ekc.KeyMode.KeyAnalogRapidMode) },
+  { value: ekc.KeyMode.KeyAnalogSpeedMode, label: t('performance_panel_analog_speed'), icon: getPerformanceModeIcon(ekc.KeyMode.KeyAnalogSpeedMode) }
 ]);
 
 function selectMode(nextMode: ekc.KeyMode) {
@@ -89,7 +90,12 @@ function selectMode(nextMode: ekc.KeyMode) {
           header-style="padding: 14px 12px; border-bottom: 1px solid var(--n-border-color);"
         >
           <template #header>
-            <span v-if="mode === m.value" class="mode-card-header-title">{{ m.label }}</span>
+            <span v-if="mode === m.value" class="mode-card-header-title">
+              <n-icon v-if="m.icon" class="mode-card-header-icon" :size="18">
+                <component :is="m.icon" />
+              </n-icon>
+              <span>{{ m.label }}</span>
+            </span>
           </template>
           <template #header-extra>
             <n-button
@@ -108,6 +114,9 @@ function selectMode(nextMode: ekc.KeyMode) {
             :aria-pressed="mode === m.value"
             @click="selectMode(m.value)"
           >
+            <n-icon v-if="m.icon" class="mode-card-trigger-icon" :size="20">
+              <component :is="m.icon" />
+            </n-icon>
             <span class="mode-card-title">{{ m.label }}</span>
           </button>
 
@@ -115,7 +124,10 @@ function selectMode(nextMode: ekc.KeyMode) {
             <div v-if="mode === m.value" class="mode-card-content" @click.stop>
               <n-scrollbar class="mode-scrollbar">
                 <div v-if="m.value === ekc.KeyMode.KeyDigitalMode" class="digital-mode-copy">
-                  {{ t('performance_panel_digital') }}
+                  <n-icon v-if="m.icon" class="digital-mode-icon" :size="48">
+                    <component :is="m.icon" />
+                  </n-icon>
+                  <span>{{ t('performance_panel_digital') }}</span>
                 </div>
 
               <template v-else>
@@ -260,11 +272,31 @@ function selectMode(nextMode: ekc.KeyMode) {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 .mode-card:not(.is-active) .mode-card-trigger { justify-content: flex-start; flex-direction: column; }
+.mode-card-trigger-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+.mode-card:not(.is-active):hover .mode-card-trigger-icon {
+  transform: scale(1.1);
+}
 .mode-card-title { font-weight: 600; white-space: nowrap; }
 .mode-card:not(.is-active) .mode-card-title { writing-mode: vertical-rl; }
 .mode-card.is-active .mode-card-trigger { display: none; }
 .mode-card :deep(.n-card-header__main) { font-size: var(--n-font-size); font-weight: 600; }
-.mode-card-header-title { white-space: nowrap; }
+.mode-card-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.mode-card-header-icon {
+  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--n-color-target);
+}
 .mode-card-content { flex: 1; min-height: 0; overflow: hidden; padding: 16px; }
 .mode-scrollbar { height: 100%; }
 .mode-scrollbar :deep(.n-scrollbar-content) {
@@ -280,12 +312,25 @@ function selectMode(nextMode: ekc.KeyMode) {
 .mode-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
 .mode-form :deep(.n-form-item) { margin-bottom: 16px; }
 .mode-form :deep(.n-input-number) { width: 100%; }
-.digital-mode-copy { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--n-text-color); }
+.digital-mode-copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--n-text-color-3, var(--n-text-color));
+}
+.digital-mode-icon {
+  font-size: 48px;
+  opacity: 0.6;
+}
 
 @media (max-width: 760px) {
   .mode-cards { gap: 8px; }
   .mode-card { flex-basis: 46px; min-width: 46px; }
   .mode-card-trigger { padding: 10px; }
+  .mode-card-trigger-icon { font-size: 18px; }
   .mode-card-content { padding: 12px; }
   .mode-form { grid-template-columns: 1fr; }
 }

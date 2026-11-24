@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, nextTick, type PropType } from "vue";
+import { computed, inject, ref, watch, onMounted, nextTick, type PropType, type Ref } from "vue";
+import type { IRGBBaseConfig } from "emi-keyboard-controller";
 import { NRadioGroup, NRadioButton, NCard, NButton, NButtonGroup, NPopover, NFlex, NTooltip, NIcon} from "naive-ui";
 import Key from "./Key.vue";
+import { useRgbBasePreview } from "./rgbBasePreview";
 import * as kle from "@ijprest/kle-serial";
 import { KeyConfig } from "@/apis/utils";
 import { useI18n } from "vue-i18n";
@@ -31,6 +33,13 @@ const props = defineProps({
     default: 'multiple' 
   }
 });
+
+const keyboardContext = inject<{
+  rgbBaseConfig: Ref<IRGBBaseConfig>;
+  tabSelection: Ref<string | null>;
+} | undefined>('keyboardContext', undefined);
+const baseBackground = useRgbBasePreview(keyboardContext?.rgbBaseConfig,
+  () => keyboardContext?.tabSelection.value === 'RGBPanel' && props.keys.length > 0);
 
 const emit = defineEmits<{
   (e: 'press', id: number): void,
@@ -346,7 +355,8 @@ const visibleKeys = computed(() => {
 <template>
   <div style="display: grid; place-items: center; position: relative; height: 100%;">
 
-    <n-card @mousedown="handleBackgroundMouseDown" 
+    <n-card @mousedown="handleBackgroundMouseDown"
+      class="keyboard-panel"
       style="width: max-content; cursor: crosshair;
         --n-padding-bottom: var(--key-panel-frame-y, 20px);
         --n-padding-left: var(--key-panel-frame-x, 24px);"
@@ -354,6 +364,12 @@ const visibleKeys = computed(() => {
       :bordered="false"
     >
       <template #action>
+          <div
+            v-if="baseBackground"
+            class="rgb-base-preview"
+            :style="{ backgroundImage: baseBackground }"
+            aria-hidden="true"
+          />
           <div 
             ref="keyboardRef"
             class="keyboard no-select" 
@@ -406,6 +422,17 @@ const visibleKeys = computed(() => {
 </template>
 
 <style scoped>
+.keyboard-panel :deep(.n-card__action) {
+  position: relative;
+  isolation: isolate;
+}
+.rgb-base-preview {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+}
 .keyboard {
   background-color: transparent;
   padding: 0px;
